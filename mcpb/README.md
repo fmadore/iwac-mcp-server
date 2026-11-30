@@ -389,11 +389,13 @@ answered, other methods get `405` with `Allow`. Built in `src/serverCard.ts`.
   `test/skills.test.mjs` covers the contract through `SkillsClient`. Rebuild
   after changing skill sources. Docker builds use
   the repository root as context so the same skill ships on both transports.
-- Prompts: `iwac_research` (brief/extended) and `iwac_overview` in
-  `src/prompts.ts` carry the skill's workflow to clients that cannot install the
-  skill (ChatGPT via the remote connector). They mirror
-  `.agents/skills/iwac-mcp/SKILL.md` — update both together, as with the
-  `INSTRUCTIONS` block.
+- Prompts: `iwac_research` (`question`, optional `path` = concise | interview |
+  report and `lens`) and `iwac_overview` in `src/prompts.ts` carry the skill to
+  clients that cannot install it (ChatGPT via the remote connector). They embed
+  the skill's own files as resources (`SKILL.md`, plus `interview.md`,
+  `research-lenses.md` or `capabilities-overview.md` as the path needs), so
+  there is no second copy of the method to keep aligned. Without a `path` the
+  model offers the three-way choice first.
 - Semantic search: see [Semantic search](#semantic-search) below.
 
 ## Semantic search

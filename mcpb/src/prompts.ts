@@ -1,56 +1,100 @@
 // User-invocable MCP prompts.
 //
-// Claude Desktop layers the rich `iwac-mcp` skill on top of this server; a
-// skill-less client (ChatGPT via the remote connector, or any host without the
-// skill installed) has only the handshake `instructions` string, which is a
-// floor, not a workflow. Prompts are the one channel that reaches those clients
-// with a full method — the host surfaces them for the USER to pick, so they
-// cost nothing until invoked, unlike instructions that ride every request.
+// The host surfaces prompts for the USER to pick, so they cost nothing until
+// invoked, unlike instructions that ride every request. They are also the one
+// channel that hands a skill-less client (ChatGPT via the remote connector, a
+// host with Skills over MCP switched off) the full research method.
 //
-// These deliberately mirror .agents/skills/iwac-mcp/SKILL.md (depth choice,
-// five phases, call and token budgets, chart policy, confidence grading,
-// citation rule). When one changes, change the other, the same rule the
-// INSTRUCTIONS block carries.
+// The method is not restated here. Each prompt embeds the skill's own files as
+// resources (src/tools/skills.ts), so SKILL.md stays the single authoritative
+// workflow and a prompt cannot drift from it (issue #50). What remains in this
+// file is what the skill cannot know: the request itself, the path and lens the
+// user picked, which tools this instance registers and which mirror it reads.
+// Without an embedded skill (dev, or a build whose skill failed to load) the
+// prompt falls back to a link to the skill resource.
 import { completable } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { FULLTEXT_PROMPT_RULE } from "./coverage.js";
 import type { Server } from "./tools/_shared.js";
 import { registeredToolNames } from "./tools/register.js";
+import { skillFile } from "./tools/skills.js";
 import { VIEW_TOOLS } from "./viewContract.js";
 
+const SKILL = "iwac-mcp";
+
+/** The three paths of SKILL.md "First response", keyed by the value a host
+ * offers when it completes the argument. The label is the skill's own wording. */
+export const RESEARCH_PATHS = {
+  concise: "Continue with my question: give a concise, sourced answer",
+  interview: "Take a short interview: help me focus the search",
+  report: "Produce a detailed report: compare sources and explain limitations",
+} as const;
+export type ResearchPath = keyof typeof RESEARCH_PATHS;
+
+/** The lenses of references/research-lenses.md. */
+export const RESEARCH_LENSES = ["history", "islamic studies", "media studies"] as const;
+
+/** Other words for the paths, including the retired "brief" / "extended"
+ * depths, so a habitual value lands on the path that replaced it. */
+const PATH_ALIASES: Record<string, ResearchPath> = {
+  concise: "concise",
+  brief: "concise",
+  answer: "concise",
+  continue: "concise",
+  interview: "interview",
+  guided: "interview",
+  report: "report",
+  detailed: "report",
+  extended: "report",
+};
+const PATH_NUMBERS: Record<string, ResearchPath> = { "1": "concise", "2": "interview", "3": "report" };
+
+/** Resolve a typed path by number or by the prefix of its first word ("rep",
+ * "2", "Detailed report"). Undefined means no path chosen: the model offers
+ * the choice instead of guessing one. */
+export function resolvePath(value: string | undefined): ResearchPath | undefined {
+  const v = (value ?? "").trim().toLowerCase();
+  if (PATH_NUMBERS[v]) return PATH_NUMBERS[v];
+  const word = v.split(/[^a-z]+/).find(Boolean);
+  if (!word) return undefined;
+  const hit = Object.keys(PATH_ALIASES).find((alias) => alias.startsWith(word));
+  return hit ? PATH_ALIASES[hit] : undefined;
+}
+
+/** Completion over a fixed vocabulary, by prefix. */
+const complete = (values: readonly string[]) => (value: string | undefined) =>
+  values.filter((v) => v.startsWith((value ?? "").trim().toLowerCase()));
+
+type PromptContent =
+  | { type: "text"; text: string }
+  | { type: "resource"; resource: { uri: string; mimeType: string; text: string } }
+  | { type: "resource_link"; uri: string; name: string; mimeType: string };
+
+const user = (content: PromptContent) => ({ role: "user" as const, content });
+
+/** The skill files a prompt needs, embedded, or one link to the skill when the
+ * build carries none. */
+function skillMessages(paths: readonly string[]) {
+  const files = paths.map((path) => skillFile(`${SKILL}/${path}`));
+  if (files.every((file) => file !== undefined)) {
+    return files.map((resource) => user({ type: "resource", resource }));
+  }
+  return [
+    user({ type: "resource_link", uri: `skill://${SKILL}/SKILL.md`, name: `${SKILL} skill`, mimeType: "text/markdown" }),
+  ];
+}
+
 const CITATION_RULE =
-  "Cite every IWAC item with the full `url` from its result row, rendered as a markdown link — " +
-  "never a short form like \"art. #28576\".";
-
-const LANGUAGE_RULE =
-  "Write the report in the language of the question, but formulate search keywords in FRENCH for press, " +
-  "publications, documents and index lookups (laïcité, confrérie, pèlerinage, enseignement islamique), " +
-  "using French transliterations of Islamic terms (Tabaski, charia, Maouloud). Academic references are " +
-  "multilingual — search them in French AND English.";
-
-const COVERAGE_RULE =
-  "Disclose coverage limits in the write-up: Niger is thin (one newspaper, 2018 on), Nigeria has no press " +
-  "articles at all (only audiovisual and academic references), the press is ~96% francophone, AI sentiment is " +
-  `model-derived rather than editorial ground truth, and ${FULLTEXT_PROMPT_RULE}`;
-
-// Hosts stop a turn after ~20 tool calls ("Claude reached its tool-use limit"),
-// and the cap counts turns of the tool loop rather than individual calls. That
-// makes batching, not brevity, the lever: the five-phase method runs to ~30
-// calls at full stretch, so left unbudgeted an extended run reliably overruns
-// the ceiling mid-report. Mirrors SKILL.md "Call Budget".
-const CALL_BUDGET_RULE =
-  "CALL BUDGET: the host stops a turn after roughly 20 tool calls, so spend them deliberately. Issue " +
-  "independent calls TOGETHER in one message (the cap counts turns of the tool loop, not the calls within " +
-  "a turn) and sequence only where a call needs the previous answer: an id, a canonical name, a count " +
-  "that decides whether to read at all. Do not run a family of aggregate tools over the same filter to " +
-  "see what turns up; pick the one whose numbers carry the argument.";
+  "Cite every IWAC item with the full `url` from its result row, rendered as a markdown link, never a short " +
+  'form like "art. #28576".';
 
 // The UI-bearing tools already render a chart for free (VIEW_TOOLS, checked
 // against tools/appUi.ts by the protocol test). Rebuilding those numbers as an
 // artifact spends calls on a duplicate, and a host with no MCP Apps support
 // renders nothing at all, so the figures have to survive in prose either way.
 // Only registered ones are named: a tool profile can leave some out.
-// Mirrors SKILL.md "Charts and Visuals".
+// The skill's own rule is SKILL.md "Workbench, Charts, and Selection Context";
+// this copy names only the chart tools this instance actually registers.
 function visualsRule(tools: ReadonlySet<string>): string {
   const charts = VIEW_TOOLS.filter((name) => tools.has(name));
   if (!charts.length) return "";
@@ -62,77 +106,80 @@ function visualsRule(tools: ReadonlySet<string>): string {
   );
 }
 
-const BRIEF_STEPS =
-  "1. SCOPE in one parallel batch, calling only what the question needs (get_collection_stats, " +
-  "get_country_comparison, get_temporal_distribution, list_subjects).\n" +
-  "2. SEARCH with one primary query per filter combination — `limit=10` and `with_description=true` so each " +
-  "hit carries its AI abstract. A search_* `keyword` needs every word; quote a phrase to match it as written, " +
-  "and run real synonyms as separate searches.\n" +
-  "3. READ 2-3 of the most relevant items in full (get_article / get_document / get_publication_fulltext), " +
-  "triaged on `description_ai`. Never skip this step — a metadata-only answer is not research.\n" +
-  "4. SYNTHESISE concisely but substantively, opening with a one-line evidence ledger: how many items were " +
-  "read in full, triaged on AI abstracts, and surveyed by count only.\n" +
-  "Aim for roughly 25k tokens of tool output across about 12 tool calls.";
+/** What a chosen path asks for beyond the skill's own description of it. */
+const PATH_REQUEST: Record<ResearchPath, string> = {
+  concise:
+    'The user chose the concise path. Follow SKILL.md "Research paths" for it: work proportionately (a lookup ' +
+    "needs only a targeted search and linked records; a short synthesis reads only the sources its claims need), " +
+    "and offer deeper research if the question outgrows it instead of escalating on your own.",
+  interview:
+    "The user chose the guided interview. Follow references/interview.md: ask up to three to five questions, " +
+    "skipping anything the question already answers, restate the editable brief, then give a concise answer " +
+    "unless the user asks for a report. Call no corpus tools until the brief is agreed.",
+  report:
+    'The user chose the detailed report. Follow SKILL.md "Research paths" and its five-phase workflow in two ' +
+    "checkpointed segments, reading the reference files it names as you reach them.",
+};
 
-const EXTENDED_STEPS =
-  "1. SCOPE — get_collection_stats, get_country_comparison, get_newspaper_stats, list_subjects, " +
-  "list_periodicals, and get_temporal_distribution to see WHEN coverage exists before searching.\n" +
-  "2. SEARCH systematically — multiple keyword variants and transliterations, each as its own call; prefer " +
-  "the curated `subject` filter over keywords where a tag exists; cover articles, publications, documents, " +
-  "references and the authority index.\n" +
-  "3. READ 6-8 key items in full, triaged on `description_ai`. For long items pass a `keyword` to get " +
-  "~2000-char excerpts instead of the whole capped OCR.\n" +
-  "4. TRIANGULATE — compare press against Islamic publications and scholarship, run " +
-  "get_sentiment_distribution and get_temporal_distribution over the topic, and check the index entries for " +
-  "the people and places involved.\n" +
-  "5. SYNTHESISE with confidence grading: Strong (direct attestation in multiple primary sources), Moderate " +
-  "(clear but indirect evidence), Weak (inferred, or an argument from silence — note that absence may " +
-  "reflect a collection gap, not a historical one).\n" +
-  "Expect 50-120k tokens of tool output across about 30 tool calls; past that, returns diminish, so stop " +
-  "searching and synthesise. Run it as two segments of roughly 15 calls: steps 1-2, then a short written " +
-  "checkpoint naming the terms searched with their total_matches and the shortlist to read in full, then " +
-  "steps 3-5. If the host stops the turn at its tool-use limit, that checkpoint is what lets the run " +
-  "resume from the shortlist instead of repeating finished searches.";
+const CHOOSER =
+  'No path is chosen yet. Apply SKILL.md "First response": offer the three paths in the language of the ' +
+  "question, as a native single-choice control if this client has one or a numbered list otherwise " +
+  `(1. ${RESEARCH_PATHS.concise}; 2. ${RESEARCH_PATHS.interview}; 3. ${RESEARCH_PATHS.report}), then wait. ` +
+  "Call no tools before the user answers, and keep the question so they never need to retype it.";
 
 export function registerPrompts(server: Server): void {
   server.registerPrompt(
     "iwac_research",
     {
-      title: "IWAC research workflow",
+      title: "IWAC research",
       description:
-        "Run a structured, source-cited investigation of the IWAC collection at a chosen depth (brief or " +
-        "extended), following the five-phase method: scope, search, read, triangulate, synthesise.",
+        "Ask the IWAC collection a research question and choose how to proceed: a concise sourced answer, a " +
+        "short guided interview to focus the search, or a detailed report. Leave the path empty to be offered " +
+        "the choice. Brings the iwac-mcp research skill with it.",
       argsSchema: z.object({
         question: z.string().describe("The research question, in any language"),
-        // Hosts offer the two depths as the user types (`completion/complete`),
-        // as the AMIRA prompts complete authority names. The SDK unwraps
-        // .optional() before it looks for the completer, so it sits inside.
-        depth: completable(
-          z.string().describe("brief (default: counts, key titles, 2-3 close readings) | extended (full five-phase analysis)"),
-          (value) => ["brief", "extended"].filter((depth) => depth.startsWith((value ?? "").trim().toLowerCase())),
+        // Hosts offer the values as the user types (`completion/complete`), the
+        // nearest thing to a single-choice control a prompt argument has. The
+        // SDK unwraps .optional() before it looks for the completer, so it sits inside.
+        path: completable(
+          z
+            .string()
+            .describe(
+              "concise (a concise, sourced answer) | interview (a short interview to focus the search) | " +
+                "report (a detailed report). Leave empty to be offered the choice.",
+            ),
+          complete(Object.keys(RESEARCH_PATHS)),
+        ).optional(),
+        lens: completable(
+          z.string().describe("Optional disciplinary perspective: history | islamic studies | media studies"),
+          complete(RESEARCH_LENSES),
         ).optional(),
       }),
     },
-    ({ question, depth }) => {
-      const extended = (depth ?? "").trim().toLowerCase().startsWith("e");
+    ({ question, path, lens }) => {
+      const chosen = resolvePath(path);
+      const lensName = (lens ?? "").trim();
+      const files = ["SKILL.md"];
+      if (chosen === "interview") files.push("references/interview.md");
+      if (lensName) files.push("references/research-lenses.md");
+      const lensLine = lensName
+        ? `\n\nLens: ${lensName}. Apply its row in references/research-lenses.md: it shapes what to search, ` +
+          "read and compare, not the length of the answer."
+        : "";
+
       return {
         messages: [
-          {
-            role: "user" as const,
-            content: {
-              type: "text" as const,
-              text:
-                `Research this question using the IWAC MCP tools: ${question}\n\n` +
-                `Depth: ${extended ? "EXTENDED" : "BRIEF"}.\n\n` +
-                `${extended ? EXTENDED_STEPS : BRIEF_STEPS}\n\n` +
-                `${CALL_BUDGET_RULE}\n\n${visualsRule(registeredToolNames())}` +
-                `${LANGUAGE_RULE}\n\n${CITATION_RULE}\n\n${COVERAGE_RULE}\n\n` +
-                "Counting is not fetching: use `total_matches` and the distribution tools to answer " +
-                "how much / when / what tone, and reserve full-text reads for the triaged finalists. " +
-                "Finish with 3-4 follow-up questions the collection could actually answer." +
-                (extended ? "" : " Mention that an extended analysis is available if they want more depth."),
-            },
-          },
+          ...skillMessages(files),
+          user({
+            type: "text",
+            text:
+              `Research this question with the IWAC MCP tools, following the ${SKILL} skill: ${question}\n\n` +
+              `${chosen ? PATH_REQUEST[chosen] : CHOOSER}${lensLine}\n\n` +
+              `The skill's reference files are resources at skill://${SKILL}/references/<file>; read one only ` +
+              "when the skill calls for it. Use only the tools this server lists: the skill describes the full " +
+              "set, and an instance can serve fewer.\n\n" +
+              `${visualsRule(registeredToolNames())}${CITATION_RULE}\n\nFull text on this server (this takes precedence over the skill): ${FULLTEXT_PROMPT_RULE}`,
+          }),
         ],
       };
     },
@@ -149,19 +196,16 @@ export function registerPrompts(server: Server): void {
     },
     () => ({
       messages: [
-        {
-          role: "user" as const,
-          content: {
-            type: "text" as const,
-            text:
-              "Give me a plain-language overview of the Islam West Africa Collection: what kinds of material " +
-              "it holds, which countries and years it covers, and the kinds of research questions it can " +
-              "actually answer. Call get_collection_stats, get_country_comparison and list_subjects to ground " +
-              "the answer in the live figures, and include `fulltext_coverage` so I know how much of it is " +
-              "searchable as full text. Do not enumerate the tools, and do not start a research project — " +
-              "end by offering two or three concrete example questions I could ask.",
-          },
-        },
+        ...skillMessages(["references/capabilities-overview.md"]),
+        user({
+          type: "text",
+          text:
+            "Give me a plain-language overview of the Islam West Africa Collection, drawing on the capabilities " +
+            "overview: what kinds of material it holds, which countries and years it covers, and the kinds of " +
+            "research questions it can actually answer. Call get_collection_stats once so the figures and " +
+            "`fulltext_coverage` are live. Do not enumerate the tools, and do not start a research project; end " +
+            "by offering two or three concrete example questions I could ask.",
+        }),
       ],
     }),
   );

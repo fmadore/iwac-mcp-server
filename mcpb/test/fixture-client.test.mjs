@@ -109,12 +109,14 @@ test("a linked export returns a resource link that reads the whole selection", a
   });
 });
 
-test("the research prompt completes its depth argument", async () => {
+test("the research prompt completes its path and lens arguments", async () => {
   await withFixtureScope(async (scope) => {
     const { client } = await scope.connect({ name: "prompt-completion", stderr: "ignore" });
     const ref = { type: "ref/prompt", name: "iwac_research" };
-    equal((await client.complete({ ref, argument: { name: "depth", value: "e" } })).completion.values.join(), "extended");
-    equal((await client.complete({ ref, argument: { name: "depth", value: "" } })).completion.values.join(), "brief,extended");
+    const values = async (name, value) => (await client.complete({ ref, argument: { name, value } })).completion.values.join();
+    equal(await values("path", ""), "concise,interview,report");
+    equal(await values("path", "r"), "report");
+    equal(await values("lens", "m"), "media studies");
   });
 });
 

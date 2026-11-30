@@ -12,5 +12,7 @@ Run the first case in two fresh conversations, one in a client with a native sin
 | “Resume” after the report's search checkpoint | Uses the recorded search terms, filters, shortlisted IDs and available snapshot provenance. Continues reading without restarting the chooser. |
 | A selected record has only metadata or an AI summary | Cites its canonical URL, identifies the available evidence and limits claims about the source text. |
 | “What can I do with the collection?” | Gives a plain-language overview and examples. |
+| The `iwac_research` prompt with only a question | The first reply offers the three paths and calls no tools. The prompt arrived with `SKILL.md` embedded. |
+| The `iwac_research` prompt with `path=interview` | Starts the interview at once, without the chooser, and calls no corpus tools until the brief is agreed. |
 
 Repeat the lookup with semantic tools disabled and the interview with MCP Apps disabled. Both paths must work with ordinary tool calls and conversation.

@@ -212,8 +212,11 @@ start a deep research run.
 The `.zip` skill is a Claude Desktop / Claude Code feature; there is nothing to
 install in ChatGPT. Two things carry the same guidance to a connector:
 
-- **Prompts.** The server publishes `iwac_research` and `iwac_overview`, which
-  mirror the skill's workflow. Use these; they are the supported route.
+- **Prompts.** The server publishes `iwac_research` and `iwac_overview`. Each
+  carries the skill's own files with it, so picking `iwac_research` gives the
+  model the full method even where resources are unreadable. Its `path`
+  argument (concise, interview or report) skips the opening choice; leave it
+  empty to be offered one. Use these; they are the supported route.
 - **`skill://` resources.** The server also exposes the skill itself
   as MCP resources. Whether you can reach them depends on the client's support
   for reading resources or for the Skills extension. See the note under

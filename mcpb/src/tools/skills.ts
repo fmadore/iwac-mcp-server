@@ -128,11 +128,22 @@ function embeddedSource(entries: readonly Skill[], { files, described }: Embedde
  * registerAppResources() uses for the chart HTML. In dev (tsx, no esbuild
  * define) the constant is absent and there is nothing to serve.
  */
-async function loadSkills(): Promise<SkillsExtension | undefined> {
+/** The embedded record, parsed once; undefined in dev (tsx, no esbuild define). */
+const EMBEDDED: Embedded | undefined = (() => {
   if (typeof __IWAC_SKILLS__ !== "string") return undefined;
   try {
     const embedded = JSON.parse(__IWAC_SKILLS__) as Embedded;
-    if (Object.keys(embedded.files).length === 0) return undefined;
+    return Object.keys(embedded.files).length ? embedded : undefined;
+  } catch (err) {
+    console.error("[iwac] skills not served:", err);
+    return undefined;
+  }
+})();
+
+async function loadSkills(): Promise<SkillsExtension | undefined> {
+  const embedded = EMBEDDED;
+  if (!embedded) return undefined;
+  try {
     const { entries } = await SkillsExtension.load(memorySkillFiles(embedded.files), { strict: true });
     return new SkillsExtension({
       source: embeddedSource(entries, embedded),
@@ -160,4 +171,15 @@ export function attachSkills(server: McpServer): void {
   // which is why package.json pins the SDK's minor and test/skills.test.mjs
   // checks the whole contract end to end.
   skills?.attach(server);
+}
+
+/** One skill file as MCP resource contents, keyed `<skill>/<path>` like the
+ * embedded record (`iwac-mcp/SKILL.md`). The prompts embed these, so a host that
+ * neither speaks the skills extension nor reads resources still receives the
+ * skill's own text rather than a paraphrase that can drift from it. Undefined
+ * when this build carries no skills or the file is not part of one. */
+export function skillFile(path: string): { uri: string; mimeType: string; text: string } | undefined {
+  const text = EMBEDDED?.files[path];
+  if (text === undefined || !skills) return undefined;
+  return { uri: `${BASE}${path}`, mimeType: EMBEDDED?.described[path]?.mimeType ?? "text/markdown", text };
 }

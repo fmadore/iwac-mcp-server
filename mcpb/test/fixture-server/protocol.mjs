@@ -24,17 +24,39 @@ export async function handshakeChecks({ root, client, fail }) {
   for (const n of ["iwac_research", "iwac_overview"]) {
     if (!promptNames.includes(n)) fail(`prompt ${n} not registered (got ${promptNames.join(", ") || "none"})`);
   }
+  // #50: the prompts carry the skill's own files as embedded resources, so the
+  // method has one source (SKILL.md) and the prompt text only routes.
   {
-    const brief = await client.getPrompt({ name: "iwac_research", arguments: { question: "laïcité au Togo" } });
-    const briefText = brief.messages.map((m) => m.content.text ?? "").join("\n");
-    if (!briefText.includes("laïcité au Togo")) fail("iwac_research did not interpolate the question");
-    if (!briefText.includes("BRIEF")) fail("iwac_research should default to brief depth");
-    const ext = await client.getPrompt({
+    const textOf = (p) => p.messages.map((m) => m.content.text ?? "").join("\n");
+    const embedded = (p) => p.messages.filter((m) => m.content.type === "resource").map((m) => m.content.resource.uri);
+    const skillMd = readFileSync(path.join(root, "..", ".agents", "skills", "iwac-mcp", "SKILL.md"), "utf8");
+
+    const open = await client.getPrompt({ name: "iwac_research", arguments: { question: "laïcité au Togo" } });
+    if (!textOf(open).includes("laïcité au Togo")) fail("iwac_research did not interpolate the question");
+    if (!textOf(open).includes("No path is chosen yet")) fail("iwac_research without a path should offer the choice");
+    if (embedded(open).join() !== "skill://iwac-mcp/SKILL.md")
+      fail(`iwac_research should embed SKILL.md alone (got ${embedded(open).join(", ") || "none"})`);
+    const served = open.messages.find((m) => m.content.type === "resource")?.content.resource.text ?? "";
+    if (served !== skillMd) fail("iwac_research embedded SKILL.md differs from the skill source");
+    if (/BRIEF|EXTENDED/.test(textOf(open))) fail("iwac_research still names the retired brief/extended depths");
+
+    const interview = await client.getPrompt({
       name: "iwac_research",
-      arguments: { question: "laïcité au Togo", depth: "extended" },
+      arguments: { question: "laïcité au Togo", path: "interview", lens: "history" },
     });
-    if (!ext.messages.map((m) => m.content.text ?? "").join("\n").includes("EXTENDED"))
-      fail("iwac_research depth=extended did not select the extended workflow");
+    const uris = embedded(interview).join();
+    if (uris !== "skill://iwac-mcp/SKILL.md,skill://iwac-mcp/references/interview.md,skill://iwac-mcp/references/research-lenses.md")
+      fail(`iwac_research path=interview lens=history embedded the wrong files (got ${uris})`);
+    if (!textOf(interview).includes("guided interview") || !textOf(interview).includes("Lens: history"))
+      fail("iwac_research path=interview lens=history did not route to the interview with the lens");
+
+    // The retired depth value still lands on the path that replaced it.
+    const legacy = await client.getPrompt({ name: "iwac_research", arguments: { question: "q", path: "extended" } });
+    if (!textOf(legacy).includes("detailed report")) fail("iwac_research path=extended should select the report path");
+
+    const overview = await client.getPrompt({ name: "iwac_overview", arguments: {} });
+    if (embedded(overview).join() !== "skill://iwac-mcp/references/capabilities-overview.md")
+      fail("iwac_overview should embed the capabilities overview");
   }
 
   // MCP Apps: the ui:// chart resource must be registered and reachable. Its

@@ -6,6 +6,13 @@ full notes, which are also its GitHub Release body, live in
 Git history and on the [releases page](https://github.com/fmadore/iwac-mcp-server/releases).
 [docs/decisions.md](docs/decisions.md) records the decisions in force.
 
+## 6.5.0 (2026-11-30)
+
+The `iwac_research` prompt follows the skill's three research paths (concise,
+interview, report) instead of the retired brief/extended depths, with an
+optional lens, and both prompts now embed the skill's own files as resources
+rather than a paraphrase of them (#50). [Notes](docs/releases/v6.5.0.md).
+
 ## 6.4.0 (2026-11-27)
 
 The research workflow now offers a concise answer, a guided interview or a
