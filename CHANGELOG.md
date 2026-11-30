@@ -6,6 +6,13 @@ full notes, which are also its GitHub Release body, live in
 Git history and on the [releases page](https://github.com/fmadore/iwac-mcp-server/releases).
 [docs/decisions.md](docs/decisions.md) records the decisions in force.
 
+## 6.4.0 (2026-11-27)
+
+The research workflow now offers a concise answer, a guided interview or a
+detailed report, with optional disciplinary lenses and a compact prompt for
+local models. Cancelled aggregate queries release their temporary data, and
+desktop packaging skips a redundant archive rewrite. [Notes](docs/releases/v6.4.0.md).
+
 ## 6.3.3 (2026-11-26)
 
 Slimmer `iwac-mcp` skill for native Skills over MCP (−56% on `SKILL.md`, French

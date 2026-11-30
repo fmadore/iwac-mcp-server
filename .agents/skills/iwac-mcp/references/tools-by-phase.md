@@ -405,10 +405,10 @@ See `search_references` above (12 values, with counts).
 
 ## Token Efficiency Tips
 
-- Budget guide: a Brief run should stay around ≤25k tokens of tool output; an Extended run typically lands at 50-120k. Past that, stop searching and synthesize.
+- Budget guide: a concise answer uses only what its claims need (at most ~25k tokens of tool output); a detailed report typically uses 50–120k. Past that, stop searching and synthesize.
 - Default limits are 20 for the main searches (15 for documents) — raise toward `max` only when you need breadth; `total_matches` + `has_more` tell you what's there without fetching it. Asking past a tool's `max` doesn't fail — the page is capped and `limit_warning` + `requested_limit` flag it — so there's no point requesting 500
 - Stop rule: when two consecutive search variants surface no new items, the dimension is saturated — move on
-- Triage with `with_description=true` (limit ≤ 10) instead of calling `get_article` on everything; read full OCR only for the 2-3 finalists (Brief) / 6-8 (Extended)
+- Triage with `with_description=true` (limit ≤ 10) instead of calling `get_article` on everything; read only the finalists needed for a concise answer or about 6–8 for a detailed report
 - A `search_articles` page of 20 ≈ 2.5k tokens; `get_article` ≈ 1-7k tokens; one 25k-char part of any full text (`get_publication_fulltext`, `get_audiovisual` …) ≤ ~7k tokens (+ ~1.6k when the issue has a TOC)
 - Use stats/distribution tools for overviews before fetching individual items; when `total_matches` exceeds ~50, analyze metadata rather than reading items
 - For "how did coverage evolve" questions, one `get_temporal_distribution` call (~1k tokens) replaces paging through result envelopes year by year

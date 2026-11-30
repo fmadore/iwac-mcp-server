@@ -2,11 +2,27 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { query } from "../src/db.js";
 import { keywordExcerpts } from "../src/tools/shared/text.js";
-import { aggregateFilters } from "../src/tools/aggregates/shared.js";
+import { aggregateFilters, withScope } from "../src/tools/aggregates/shared.js";
+import { withRequest } from "../src/request.js";
 import { allTermsFilter, equalsFilterIfExists, likeFilterIfExists, pipeValueFilterIfExists, sourceYears, yearRangeFilter } from "../src/tools/shared/filters.js";
 import type { Bindable } from "../src/db.js";
 import { tokenize } from "../src/tools/search.js";
 import { paginated, PAGE_CHAR_BUDGET } from "../src/tools/shared/pagination.js";
+
+test("a cancelled keyword aggregate releases its scope before the next request", async () => {
+  const controller = new AbortController();
+  await query('CREATE VIEW documents AS SELECT 1 AS "o:id"');
+  try {
+    await assert.rejects(withRequest(controller.signal, () =>
+      withScope("documents", { where: ["true"], params: [] }, true, async () => {
+        controller.abort();
+        throw new Error("cancelled during aggregate");
+      })), /cancelled during aggregate/);
+    assert.deepEqual(await query("SELECT table_name FROM duckdb_tables() WHERE starts_with(table_name, '__scope_')"), []);
+  } finally {
+    await query("DROP VIEW documents");
+  }
+});
 
 test("blank keyword selections are rejected and excerpt helpers remain bounded", () => {
   for (const keyword of ["", " ", "\n\t"]) {

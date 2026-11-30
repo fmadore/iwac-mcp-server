@@ -60,6 +60,7 @@ describe("server instructions", () => {
         assert.ok(at >= 0 && at < 1024, `"${needle}" at ${at}`);
       }
       assert.ok(text.includes(mode.fulltext), "coverage sentences for this mirror");
+      assert.match(text, /Before tools offer 1 Continue with my question .*2 Guided interview, 3 Detailed report/);
     });
 
     it(`name only registered tools (${label(mode)})`, () => {

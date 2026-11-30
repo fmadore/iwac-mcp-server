@@ -158,9 +158,15 @@ const preflight = (base, origin) =>
   });
 
 // --- 2. Start the real server and wait for /health -----------------------------
-const server = spawn(process.execPath, [serverJs, "--http"], {
+// Windows forcibly terminates a child on kill("SIGTERM"). Dispatch the same
+// handler over a test-only IPC channel there; POSIX exercises OS delivery.
+const windows = process.platform === "win32";
+const signalBridge = "data:text/javascript," + encodeURIComponent(
+  'process.once("message", () => process.emit("SIGTERM"))',
+);
+const server = spawn(process.execPath, [...(windows ? ["--import", signalBridge] : []), serverJs, "--http"], {
   env: { ...baseEnv, IWAC_MCP_BEARER_TOKEN: TOKEN, IWAC_MCP_PUBLIC_URL: `${PUBLIC_URL}/` },
-  stdio: ["ignore", "ignore", "inherit"],
+  stdio: windows ? ["ignore", "ignore", "inherit", "ipc"] : ["ignore", "ignore", "inherit"],
 });
 try {
   let up = false;
@@ -465,8 +471,9 @@ try {
   if (httpSkills.skills?.[0]?.uri !== "skill://iwac-mcp/SKILL.md") {
     fail(`skills/list over HTTP returned '${httpSkills.skills?.[0]?.uri}'`);
   }
-  if ((httpSkills.skills?.[0]?.resources ?? []).length !== 5) {
-    fail(`skills/list over HTTP: manifest has ${httpSkills.skills?.[0]?.resources?.length} files, expected 5`);
+  const skillUris = new Set((httpSkills.skills?.[0]?.resources ?? []).map((resource) => resource.uri));
+  for (const file of ["interview.md", "research-lenses.md"]) {
+    if (!skillUris.has(`skill://iwac-mcp/references/${file}`)) fail(`skills/list over HTTP is missing ${file}`);
   }
 
   const { call } = createHarness(client, { timeoutMs: 60_000, reporter });
@@ -596,7 +603,8 @@ try {
     req.on("error", (err) => resolve(`error: ${err.code ?? err.message}`));
     req.write(rpc.slice(0, 10));
     setTimeout(() => {
-      server.kill("SIGTERM");
+      if (windows) server.send("SIGTERM");
+      else server.kill("SIGTERM");
       setTimeout(() => req.end(rpc.slice(10)), 300);
     }, 200);
   });

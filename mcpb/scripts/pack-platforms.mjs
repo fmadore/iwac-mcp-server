@@ -237,7 +237,6 @@ for (const target of TARGETS) {
     const outfile = path.join(ROOT, target.outfile);
     fs.rmSync(outfile, { force: true });
     execSync(`"${MCPB_BIN}" pack "${dir}" "${outfile}"`, { cwd: ROOT, stdio: "inherit" });
-    execSync(`"${MCPB_BIN}" clean "${outfile}"`, { cwd: ROOT, stdio: "inherit" });
     verifyBundle(outfile, target);
     const mb = (fs.statSync(outfile).size / 1048576).toFixed(1);
     console.error(`-> ${target.outfile}: ${mb} MB, ${packages.length} runtime packages`);

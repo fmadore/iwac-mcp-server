@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Bindable } from "../../db.js";
 import type { Subset } from "../../config.js";
+import { runSharedWork } from "../../request.js";
 import { EXACT_FIELDS, type Selection } from "../../selection.js";
 import { resolveSentimentModel, sentimentCols } from "../shared/sentiment.js";
 import { q, query, viewName } from "../../db.js";
@@ -235,7 +236,7 @@ export interface FilterScope {
 }
 
 let scopeSeq = 0;
-/** Scope tables whose DROP failed (a cancelled request); retried by the next scope. */
+/** Scope tables whose cleanup failed; retried by the next scope. */
 const orphanScopes = new Set<string>();
 
 /**
@@ -274,6 +275,6 @@ export async function withScope<T>(
     const scoped = `"o:id" IN (SELECT __id FROM ${table})`;
     return await body({ where: [scoped], params: [], whereSql: `WHERE ${scoped}` });
   } finally {
-    await query(`DROP TABLE IF EXISTS ${table}`).catch(() => orphanScopes.add(table));
+    await runSharedWork(() => query(`DROP TABLE IF EXISTS ${table}`)).catch(() => orphanScopes.add(table));
   }
 }

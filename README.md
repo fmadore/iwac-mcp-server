@@ -122,7 +122,7 @@ with a title and a one-line summary, and read it with ordinary `resources/read`:
 | Resource | Content |
 | --- | --- |
 | `skill://iwac-mcp/SKILL.md` | Research workflow |
-| `skill://iwac-mcp/references/…` | Four reference files, read on demand |
+| `skill://iwac-mcp/references/…` | On-demand research guidance, including interview questions and disciplinary lenses |
 | `skill://iwac-mcp` | The skill's directory, for `resources/directory/read` |
 
 The bare `skill://iwac-mcp` URI is a directory, no longer the JSON catalogue
@@ -154,6 +154,25 @@ latest [iwac-mcp-skill.zip](https://github.com/fmadore/iwac-mcp-server/releases/
   Both land the skill at `~/.claude/skills/iwac-mcp/`. The repository source of
   truth is `.agents/skills/iwac-mcp/`; keep project-local copies there rather
   than duplicating the same skill under `.claude/`.
+
+#### Compact prompt for local models
+
+Connect your client to IWAC, then use the [compact research prompt](docs/compact-research-prompt.md)
+as its system message. In Qwen-Agent this is the assistant's `system_message`.
+Select this prompt as the research workflow and disable automatic loading of
+the full skill in that client. The single file includes the search vocabulary,
+source-reading steps and citation rules for use in an 8k-token context.
+Tool schemas, conversation history, results and the answer share that budget.
+Start with just `search` and `fetch` exposed, adding a subset or aggregate tool
+when the question needs it.
+
+Both Qwen sizes support tool calling. For **4B**, start by testing a single
+lookup. For **35B-A3B**, also test a comparison across two sources. These are
+suggested workloads. IWAC research quality has yet to be evaluated on either
+model. A quick local check is to ask “Find a source on Eid al-Adha” and verify
+that the model searches for *Tabaski*, fetches a returned ID and cites that
+record's URL. [4B model card](https://huggingface.co/Qwen/Qwen3.5-4B) ·
+[35B-A3B model card](https://huggingface.co/Qwen/Qwen3.5-35B-A3B)
 
 ## What it gives Claude
 
@@ -354,7 +373,7 @@ Machine-readable metadata lives in [CITATION.cff](CITATION.cff) — GitHub's
 **Cite this repository** button (sidebar) renders it as APA or BibTeX with the
 current version filled in. In text:
 
-> Madore, F. (2026). *IWAC MCP Server* (Version 6.3.3) [Computer software].
+> Madore, F. (2026). *IWAC MCP Server* (Version 6.4.0) [Computer software].
 > Zenodo. https://doi.org/10.5281/zenodo.21805837
 
 ```bibtex
@@ -362,7 +381,7 @@ current version filled in. In text:
   author    = {Madore, Frédérick},
   title     = {{IWAC MCP Server}},
   year      = {2026},
-  version   = {6.3.3},
+  version   = {6.4.0},
   publisher = {Zenodo},
   doi       = {10.5281/zenodo.21805837},
   url       = {https://github.com/fmadore/iwac-mcp-server},

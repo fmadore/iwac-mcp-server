@@ -215,8 +215,9 @@ commits on main; the original branch was not merged.
   (main's views now carry selection narrowing, source links and keyboard
   activation, so it would be a fresh rewrite rather than a port).
 - `withScope()` keeps its id table in the shared catalog rather than as a
-  TEMP table, because pooled connections hold no state of their own; a DROP a
-  cancelled request could not run is retried by the next scope.
+  TEMP table, because pooled connections hold no state of their own. Cleanup
+  runs under the shared-work lifetime even if the caller cancels. The next
+  scope retries a failed DROP.
 - The `get_audiovisual` excerpt window takes `get_document`'s defaults rather
   than two more parameters: the always-on tool footprint sits just under its
   16,000-token ceiling (15,811 after this port, against 15,788 before).
