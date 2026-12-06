@@ -4,6 +4,7 @@
 // each tool supplies only its subset specifics.
 import { ensureView, getManyByIds, query, viewName, type Bindable } from "../db.js";
 import { semanticSearch } from "../embeddings.js";
+import { requestSignal } from "../request.js";
 import type { Subset } from "../config.js";
 import {
   colsFor,
@@ -90,6 +91,9 @@ export async function runSemanticSearchTool(opts: {
       results,
     });
   } catch (err) {
+    // A cancelled or timed-out call is not a refusal: rethrow it so the
+    // registration layer reports a client cancel or the deadline as such.
+    if (requestSignal()?.aborted) throw err;
     // The encoder or its corpus contract refused the query: nothing the caller
     // can correct in its arguments.
     return errorResult({ error: String((err as Error).message ?? err) }, "unavailable");
