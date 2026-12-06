@@ -91,7 +91,9 @@ if (!instructions) {
 } else {
   if (instructions.includes("as one phrase returns little"))
     fail("instructions still describe `search` as single-substring (multi-word now tokenizes/ANDs)");
-  for (const needle of ["mentioned by records from", "pagination, caps", "provenance", "get_temporal_distribution"]) {
+  // Phrases as v6.4.0 shortened them: authority country = mentioned-in, read
+  // pagination and coverage warnings, pin the revision to reproduce.
+  for (const needle of ["mentioned-in", "pagination and coverage_warning", "IWAC_DATASET_REVISION", "get_temporal_distribution"]) {
     if (!instructions.includes(needle)) fail(`instructions missing guidance: "${needle}"`);
   }
   // (the semantic guidance is checked against actual registration below, once
