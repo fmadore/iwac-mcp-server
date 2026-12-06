@@ -105,6 +105,7 @@ test("research workbench counts, exact selection, normalization, provenance and 
     assert.equal(keyed.selections[0].total, ramadan.total_matches);
     assert.equal(keyed.selections[1].total, ramadanBenin.total_matches);
     assert.equal(keyed.overlap, ramadanBenin.total_matches);
+    assert.equal(keyed.total_matches, ramadan.total_matches);
     assert.equal(keyed.selections[0].filters.keyword, "ramadan");
     for (const selection of keyed.selections)
       assert.equal(keyed.temporal.rows.filter((row) => row.selection === selection.label).reduce((sum, row) => sum + row.count, 0), selection.total);

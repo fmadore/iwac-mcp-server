@@ -182,7 +182,9 @@ export function registerResearchTools(server: Server): void {
         v = viewName(subset);
       const f = aggregateFilters(subset, schema, selection);
       if (f.err) return errorResult(f.err);
-      const total = await count(v, f);
+      // Compare mode reads A's total from its own scoped metrics below, so it
+      // skips this unscoped count, which would run A's keyword one more time.
+      const total = mode === "compare" ? 0 : await count(v, f);
       const base = { subset, filters: f.echo, total_matches: total };
       if (isExportMode(mode) && link) {
         if (total > EXPORT_LINK_MAX)
@@ -331,6 +333,7 @@ export function registerResearchTools(server: Server): void {
             return pagedCells(
               {
                 ...base,
+                total_matches: selections[0]?.total ?? 0,
                 view: "comparison",
                 selections,
                 overlap,
