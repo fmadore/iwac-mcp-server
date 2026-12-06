@@ -92,6 +92,22 @@ test("research workbench counts, exact selection, normalization, provenance and 
       comparison: { country: "Benin" },
     });
     assert.equal(same.overlap, same.selections[0].total);
+    // Keyword sides go through scope tables: totals, overlap and the timeline
+    // must agree with the same selections read on their own.
+    const keyed = await call("explore_corpus", {
+      mode: "compare",
+      selection: { keyword: "ramadan" },
+      comparison: { keyword: "ramadan", country: "Benin" },
+    });
+    const alone = (selection) => call("explore_corpus", { selection, limit: 1 });
+    const [ramadan, ramadanBenin] = await Promise.all([alone({ keyword: "ramadan" }), alone({ keyword: "ramadan", country: "Benin" })]);
+    assert.ok(ramadan.total_matches > 0);
+    assert.equal(keyed.selections[0].total, ramadan.total_matches);
+    assert.equal(keyed.selections[1].total, ramadanBenin.total_matches);
+    assert.equal(keyed.overlap, ramadanBenin.total_matches);
+    assert.equal(keyed.selections[0].filters.keyword, "ramadan");
+    for (const selection of keyed.selections)
+      assert.equal(keyed.temporal.rows.filter((row) => row.selection === selection.label).reduce((sum, row) => sum + row.count, 0), selection.total);
     const trend = await call("get_temporal_distribution", {
       keyword: "ramadan",
       normalize_by: "scope",

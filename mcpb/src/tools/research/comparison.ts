@@ -2,7 +2,7 @@ import type { Subset } from "../../config.js";
 import { query } from "../../db.js";
 import type { Selection } from "../../selection.js";
 import type { ComparisonPayload } from "../../viewContract.js";
-import { aggregateFilters } from "../aggregates/shared.js";
+import { aggregateFilters, type FilterScope } from "../aggregates/shared.js";
 import { dateInterval } from "../shared/filters.js";
 
 const predicate = (where: string[]) => where.length ? where.join(" AND ") : "TRUE";
@@ -11,12 +11,24 @@ const dates = (selection: Selection): Selection => ({
   hijri_month: selection.hijri_month, hijri_year: selection.hijri_year,
 });
 
-/** Both cohorts share the corpus denominator within their combined date scope. */
-export async function comparisonTimeline(subset: Subset, schema: Set<string>, view: string, a: Selection, b: Selection): Promise<ComparisonPayload["temporal"]> {
+/**
+ * Both cohorts share the corpus denominator within their combined date scope.
+ * `fa`/`fb` are the two selections' filters as the caller already scoped them
+ * (see withScope), so a keyword is not evaluated again here.
+ */
+export async function comparisonTimeline(
+  subset: Subset, schema: Set<string>, view: string, a: Selection, b: Selection,
+  scopedA?: Pick<FilterScope, "where" | "params">, scopedB?: Pick<FilterScope, "where" | "params">,
+): Promise<ComparisonPayload["temporal"]> {
   if (!schema.has("pub_date")) return undefined;
-  const fa = aggregateFilters(subset, schema, a), fb = aggregateFilters(subset, schema, b);
+  const own = (selection: Selection) => {
+    const filter = aggregateFilters(subset, schema, selection);
+    if (filter.err) throw new Error(filter.err.error);
+    return filter;
+  };
+  const fa = scopedA ?? own(a), fb = scopedB ?? own(b);
   const da = aggregateFilters(subset, schema, dates(a)), db = aggregateFilters(subset, schema, dates(b));
-  for (const filter of [fa, fb, da, db]) if (filter.err) throw new Error(filter.err.error);
+  for (const filter of [da, db]) if (filter.err) throw new Error(filter.err.error);
   const interval = dateInterval();
   const rows = await query(`WITH dated AS (
     SELECT *, (${interval.start}) AS _iwac_compare_date_start, (${interval.end}) AS _iwac_compare_date_end FROM ${view}

@@ -1,4 +1,4 @@
-import { aggregateFilters, filterInputs } from "./aggregates/shared.js";
+import { aggregateFilters, filterInputs, withScope } from "./aggregates/shared.js";
 import { agreementMetrics } from "./shared/agreement.js";
 import type { ChartPayload, ModelBlock } from "../viewContract.js";
 import { chartResult } from "./shared/chartResults.js";
@@ -272,7 +272,6 @@ export function registerSentimentTools(server: Server): void {
       if ((args.compare_models || args.agreement_field) && !wantsAll) {
         return errorResult({ error: 'compare_models and agreement_field require model:"all"' });
       }
-      const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
 
       // Only the models this revision actually carries. Asking for a missing
       // one is an error naming the real list, not a silent all-zero envelope.
@@ -293,308 +292,313 @@ export function registerSentimentTools(server: Server): void {
         return errorResult({ error: "Comparison requires two distinct available models", valid_values: available.map((m) => m.id) });
       }
 
-      // Every label column this call reports, counted in ONE pass beside the
-      // total (see labelDistributions).
-      const labelCols = [
-        ...(wantsConsensus ? [] : models.flatMap((m) => Object.values(sentimentCols(m)))),
-        ...(wantsConsensus || wantsAll ? [CONSENSUS_COLS.polarity, CONSENSUS_COLS.centrality] : []),
-      ].filter((c) => schema.has(c));
-      const [totalRaw, labels] = await Promise.all([
-        queryScalarSingle<number | bigint>(`SELECT COUNT(*) FROM ${viewName("articles")} ${whereSql}`, params),
-        labelDistributions(labelCols, whereSql, params),
-      ]);
-      const total = Number(totalRaw ?? 0);
-      const payload: ChartPayload<"sentiment"> & Record<string, unknown> = {
-        view: VIEW.sentiment,
-        model: requested,
-        total_articles: total,
-        filters: echo,
-      };
+      // With a keyword, the matching ids are scoped ONCE: the label pass, the
+      // consensus queries, the agreement row and the pair matrix below would
+      // otherwise each re-run the accent-folded match over the OCR.
+      return withScope("articles", { where, params }, Boolean(args.keyword), async ({ params, whereSql }) => {
+        // Every label column this call reports, counted in ONE pass beside the
+        // total (see labelDistributions).
+        const labelCols = [
+          ...(wantsConsensus ? [] : models.flatMap((m) => Object.values(sentimentCols(m)))),
+          ...(wantsConsensus || wantsAll ? [CONSENSUS_COLS.polarity, CONSENSUS_COLS.centrality] : []),
+        ].filter((c) => schema.has(c));
+        const [totalRaw, labels] = await Promise.all([
+          queryScalarSingle<number | bigint>(`SELECT COUNT(*) FROM ${viewName("articles")} ${whereSql}`, params),
+          labelDistributions(labelCols, whereSql, params),
+        ]);
+        const total = Number(totalRaw ?? 0);
+        const payload: ChartPayload<"sentiment"> & Record<string, unknown> = {
+          view: VIEW.sentiment,
+          model: requested,
+          total_articles: total,
+          filters: echo,
+        };
 
-      /** Polarity, centrality and subjectivity for one model, under this filter. */
-      const distributionsFor = async (model: SentimentModel): Promise<ModelBlock> => {
-        const cols = sentimentCols(model);
-        const out: ModelBlock = {};
-        // Read from the one counting pass rather than a GROUP BY per column.
-        const tally = (col: string) => (schema.has(col) ? (labels.get(col) ?? {}) : undefined);
-        const polarity = tally(cols.polarity);
-        const centrality = tally(cols.centrality);
-        const subjectivity = tally(cols.subjectivity);
-        if (polarity) out.polarity_distribution = polarity;
-        if (centrality) out.centrality_distribution = centrality;
-        // Subjectivity is an ordinal LABEL, so the distribution is the answer and
-        // the scalars are derived: mean_rank/median_rank come from ranking the
-        // five labels 1-5 in TypeScript, not from anything stored. They are named
-        // `_rank` for that reason — a bare `mean: 2.12` reads as "21% subjective"
-        // to anyone assuming a normalised score, and here it is not even a score.
-        if (subjectivity) {
-          const distribution = subjectivity;
-          const ranked = Object.entries(distribution)
-            .map(([label, n]) => ({ rank: subjectivityRank(label), n }))
-            .filter((e): e is { rank: number; n: number } => e.rank !== undefined)
-            .sort((a, b) => a.rank - b.rank);
-          const scored = Object.values(distribution).reduce((a, b) => a + b, 0);
-          if (scored) {
-            const rankedN = ranked.reduce((a, e) => a + e.n, 0);
-            // Median of an ordinal: the rank at which the cumulative count
-            // crosses the halfway mark, not an average of the two middle values
-            // — halfway between "Plutôt objectif" and "Mixte" is not a label.
-            let cumulative = 0;
-            let median: number | undefined;
-            for (const e of ranked) {
-              cumulative += e.n;
-              if (cumulative >= rankedN / 2) {
-                median = e.rank;
-                break;
+        /** Polarity, centrality and subjectivity for one model, under this filter. */
+        const distributionsFor = async (model: SentimentModel): Promise<ModelBlock> => {
+          const cols = sentimentCols(model);
+          const out: ModelBlock = {};
+          // Read from the one counting pass rather than a GROUP BY per column.
+          const tally = (col: string) => (schema.has(col) ? (labels.get(col) ?? {}) : undefined);
+          const polarity = tally(cols.polarity);
+          const centrality = tally(cols.centrality);
+          const subjectivity = tally(cols.subjectivity);
+          if (polarity) out.polarity_distribution = polarity;
+          if (centrality) out.centrality_distribution = centrality;
+          // Subjectivity is an ordinal LABEL, so the distribution is the answer and
+          // the scalars are derived: mean_rank/median_rank come from ranking the
+          // five labels 1-5 in TypeScript, not from anything stored. They are named
+          // `_rank` for that reason — a bare `mean: 2.12` reads as "21% subjective"
+          // to anyone assuming a normalised score, and here it is not even a score.
+          if (subjectivity) {
+            const distribution = subjectivity;
+            const ranked = Object.entries(distribution)
+              .map(([label, n]) => ({ rank: subjectivityRank(label), n }))
+              .filter((e): e is { rank: number; n: number } => e.rank !== undefined)
+              .sort((a, b) => a.rank - b.rank);
+            const scored = Object.values(distribution).reduce((a, b) => a + b, 0);
+            if (scored) {
+              const rankedN = ranked.reduce((a, e) => a + e.n, 0);
+              // Median of an ordinal: the rank at which the cumulative count
+              // crosses the halfway mark, not an average of the two middle values
+              // — halfway between "Plutôt objectif" and "Mixte" is not a label.
+              let cumulative = 0;
+              let median: number | undefined;
+              for (const e of ranked) {
+                cumulative += e.n;
+                if (cumulative >= rankedN / 2) {
+                  median = e.rank;
+                  break;
+                }
               }
+              out.subjectivity = {
+                scale: `${SUBJECTIVITY_VALUES.join(" | ")} (ordinal, least to most subjective)`,
+                scored,
+                unscored: total - scored,
+                distribution,
+                ...(rankedN
+                  ? {
+                      mean_rank: Math.round((ranked.reduce((a, e) => a + e.rank * e.n, 0) / rankedN) * 1000) / 1000,
+                      median_rank: median,
+                      rank_scale: "1 = Très objectif … 5 = Très subjectif; derived here, not stored",
+                    }
+                  : {}),
+                caveat: SUBJECTIVITY_CAVEAT,
+              };
             }
-            out.subjectivity = {
-              scale: `${SUBJECTIVITY_VALUES.join(" | ")} (ordinal, least to most subjective)`,
-              scored,
-              unscored: total - scored,
-              distribution,
-              ...(rankedN
-                ? {
-                    mean_rank: Math.round((ranked.reduce((a, e) => a + e.rank * e.n, 0) / rankedN) * 1000) / 1000,
-                    median_rank: median,
-                    rank_scale: "1 = Très objectif … 5 = Très subjectif; derived here, not stored",
-                  }
-                : {}),
-              caveat: SUBJECTIVITY_CAVEAT,
-            };
           }
-        }
-        // Coverage last, derived from the distributions above rather than from
-        // fresh SQL. The panel's models do NOT all score the same articles, and
-        // rowsToMap drops the unscored key, so a model that answered 200 fewer
-        // articles than its neighbour looks identical to one that answered all
-        // of them unless the denominator is stated outright.
-        const coverage: Record<string, number> = {};
-        const sum = (d: Record<string, number>) => Object.values(d).reduce((a, b) => a + b, 0);
-        if (out.polarity_distribution) coverage.polarity = sum(out.polarity_distribution);
-        if (out.centrality_distribution) coverage.centrality = sum(out.centrality_distribution);
-        const subj = out.subjectivity;
-        if (subj?.scored !== undefined) coverage.subjectivity = subj.scored;
-        if (Object.keys(coverage).length) {
-          coverage.matched_articles = total;
-          out.coverage = coverage;
-        }
-        // A model-level caveat travels beside that model's numbers, from the
-        // registry rather than from prose written here.
-        if (model.caveat) out.model_caveat = model.caveat;
-        return out;
-      };
+          // Coverage last, derived from the distributions above rather than from
+          // fresh SQL. The panel's models do NOT all score the same articles, and
+          // rowsToMap drops the unscored key, so a model that answered 200 fewer
+          // articles than its neighbour looks identical to one that answered all
+          // of them unless the denominator is stated outright.
+          const coverage: Record<string, number> = {};
+          const sum = (d: Record<string, number>) => Object.values(d).reduce((a, b) => a + b, 0);
+          if (out.polarity_distribution) coverage.polarity = sum(out.polarity_distribution);
+          if (out.centrality_distribution) coverage.centrality = sum(out.centrality_distribution);
+          const subj = out.subjectivity;
+          if (subj?.scored !== undefined) coverage.subjectivity = subj.scored;
+          if (Object.keys(coverage).length) {
+            coverage.matched_articles = total;
+            out.coverage = coverage;
+          }
+          // A model-level caveat travels beside that model's numbers, from the
+          // registry rather than from prose written here.
+          if (model.caveat) out.model_caveat = model.caveat;
+          return out;
+        };
 
-      /**
-       * The panel's own conclusion, read from the precomputed columns rather
-       * than recomputed here. Worth serving next to `agreement` precisely
-       * because the two treat abstentions differently: `agreement` is measured
-       * on articles EVERY model scored, so a row one model skipped leaves it
-       * entirely, where the majority still decides that row on the votes cast.
-       */
-      const consensusBlock = async (): Promise<ModelBlock> => {
-        const out: ModelBlock = {};
-        const coverage: Record<string, number> = { matched_articles: total };
-        for (const [field, col] of [
-          ["polarity", CONSENSUS_COLS.polarity],
-          ["centrality", CONSENSUS_COLS.centrality],
-        ] as const) {
-          if (!schema.has(col)) continue;
-          const dist = labels.get(col) ?? {};
-          out[`${field}_distribution`] = dist;
-          coverage[field] = Object.values(dist).reduce((a, b) => a + b, 0);
-        }
-        // Subjectivity is a MEDIAN RANK stored as a float, not a label, so it
-        // gets a numeric summary and never a SUBJECTIVITY_VALUES lookup: an
-        // even number of voters lands on a half-rank that names no label.
-        const subjCol = CONSENSUS_COLS.subjectivity;
-        if (schema.has(subjCol)) {
-          const rows = await query(
-            `SELECT ${q(subjCol)} AS k, COUNT(*) AS c FROM ${viewName("articles")} ${whereSql} GROUP BY 1 ORDER BY 1`,
-            params,
-          );
-          const ranks = rows
-            .filter((r) => r.k !== null && r.k !== undefined && r.k !== "")
-            .map((r) => ({ rank: Number(r.k), n: Number(r.c) }))
-            .filter((e) => Number.isFinite(e.rank))
-            .sort((a, b) => a.rank - b.rank);
-          const scored = ranks.reduce((a, e) => a + e.n, 0);
-          if (scored) {
-            coverage.subjectivity = scored;
-            let cumulative = 0;
-            let median: number | undefined;
-            for (const e of ranks) {
-              cumulative += e.n;
-              if (cumulative >= scored / 2) {
-                median = e.rank;
-                break;
+        /**
+         * The panel's own conclusion, read from the precomputed columns rather
+         * than recomputed here. Worth serving next to `agreement` precisely
+         * because the two treat abstentions differently: `agreement` is measured
+         * on articles EVERY model scored, so a row one model skipped leaves it
+         * entirely, where the majority still decides that row on the votes cast.
+         */
+        const consensusBlock = async (): Promise<ModelBlock> => {
+          const out: ModelBlock = {};
+          const coverage: Record<string, number> = { matched_articles: total };
+          for (const [field, col] of [
+            ["polarity", CONSENSUS_COLS.polarity],
+            ["centrality", CONSENSUS_COLS.centrality],
+          ] as const) {
+            if (!schema.has(col)) continue;
+            const dist = labels.get(col) ?? {};
+            out[`${field}_distribution`] = dist;
+            coverage[field] = Object.values(dist).reduce((a, b) => a + b, 0);
+          }
+          // Subjectivity is a MEDIAN RANK stored as a float, not a label, so it
+          // gets a numeric summary and never a SUBJECTIVITY_VALUES lookup: an
+          // even number of voters lands on a half-rank that names no label.
+          const subjCol = CONSENSUS_COLS.subjectivity;
+          if (schema.has(subjCol)) {
+            const rows = await query(
+              `SELECT ${q(subjCol)} AS k, COUNT(*) AS c FROM ${viewName("articles")} ${whereSql} GROUP BY 1 ORDER BY 1`,
+              params,
+            );
+            const ranks = rows
+              .filter((r) => r.k !== null && r.k !== undefined && r.k !== "")
+              .map((r) => ({ rank: Number(r.k), n: Number(r.c) }))
+              .filter((e) => Number.isFinite(e.rank))
+              .sort((a, b) => a.rank - b.rank);
+            const scored = ranks.reduce((a, e) => a + e.n, 0);
+            if (scored) {
+              coverage.subjectivity = scored;
+              let cumulative = 0;
+              let median: number | undefined;
+              for (const e of ranks) {
+                cumulative += e.n;
+                if (cumulative >= scored / 2) {
+                  median = e.rank;
+                  break;
+                }
               }
+              out.subjectivity_median_rank = {
+                scale: `1 = ${SUBJECTIVITY_VALUES[0]} … 5 = ${SUBJECTIVITY_VALUES[4]}`,
+                scored,
+                mean: Math.round((ranks.reduce((a, e) => a + e.rank * e.n, 0) / scored) * 1000) / 1000,
+                median,
+                distribution: Object.fromEntries(ranks.map((e) => [String(e.rank), e.n])),
+                note:
+                  "Median of the votes cast, NOT a majority label — which is why it resolves for more articles " +
+                  "than the two label fields. Half-ranks (1.5, 2.5, …) come from an even number of voters and " +
+                  "correspond to no label; never map these back onto the five labels.",
+                caveat: SUBJECTIVITY_CAVEAT,
+              };
             }
-            out.subjectivity_median_rank = {
-              scale: `1 = ${SUBJECTIVITY_VALUES[0]} … 5 = ${SUBJECTIVITY_VALUES[4]}`,
-              scored,
-              mean: Math.round((ranks.reduce((a, e) => a + e.rank * e.n, 0) / scored) * 1000) / 1000,
-              median,
-              distribution: Object.fromEntries(ranks.map((e) => [String(e.rank), e.n])),
+          }
+          if (schema.has(CONSENSUS_DISPUTE_COL)) {
+            // The FILTER placeholders sit in the SELECT list, so their parameters
+            // bind BEFORE the WHERE clause's.
+            const filters = DISPUTE_FIELDS.map(
+              (_f, i) => `COUNT(*) FILTER (WHERE ${pipeValueEquals(q(CONSENSUS_DISPUTE_COL))}) AS f_${i}`,
+            );
+            const row = await queryOne(
+              `SELECT ${filters.join(", ")},
+                      COUNT(*) FILTER (WHERE NULLIF(trim(${q(CONSENSUS_DISPUTE_COL)}), '') IS NOT NULL) AS any_field
+               FROM ${viewName("articles")} ${whereSql}`,
+              [...DISPUTE_FIELDS, ...params],
+            );
+            out.disputed = {
+              ...Object.fromEntries(DISPUTE_FIELDS.map((f, i) => [f, Number(row?.[`f_${i}`] ?? 0)])),
+              any: Number(row?.any_field ?? 0),
               note:
-                "Median of the votes cast, NOT a majority label — which is why it resolves for more articles " +
-                "than the two label fields. Half-ranks (1.5, 2.5, …) come from an even number of voters and " +
-                "correspond to no label; never map these back onto the five labels.",
-              caveat: SUBJECTIVITY_CAVEAT,
+                "Fields the panel split on. On polarity and centrality a dispute is WHY the consensus is empty " +
+                "(no majority formed); on subjectivity the median still resolved, so a disputed row still carries " +
+                "a value. Read the articles behind these with search_by_sentiment(disputed=…).",
             };
           }
+          if (schema.has(CONSENSUS_INSTRUMENT_COL)) {
+            const rows = await query(
+              `SELECT ${q(CONSENSUS_INSTRUMENT_COL)} AS k, COUNT(*) AS c FROM ${viewName("articles")} ${whereSql}
+               GROUP BY 1 ORDER BY 2 DESC LIMIT 5`,
+              params,
+            );
+            const ids = rows.filter((r) => r.k !== null && r.k !== "").map((r) => [String(r.k), Number(r.c)]);
+            if (ids.length) out.instrument_ids = Object.fromEntries(ids);
+          }
+          out.coverage = coverage;
+          out.note =
+            "Majority of the generation-2 panel, computed upstream and served as stored; instrument_ids fingerprints " +
+            "the panel and rule behind each row. The threshold follows " +
+            "the votes ACTUALLY CAST (over half, minimum two), so an article one model skipped is still decided " +
+            "by the rest, and these counts can exceed agreement.scored_by_all. An empty polarity or centrality " +
+            "value means NO MAJORITY formed (or fewer than two models voted), never 'not computed'. No single model produced these, so do not " +
+            "attribute them to one.";
+          return out;
+        };
+
+        if (wantsConsensus) {
+          if (!schema.has(CONSENSUS_COLS.polarity)) {
+            return errorResult({ error: "This dataset revision carries no consensus columns" });
+          }
+          Object.assign(payload, await consensusBlock());
+          return chartResult(payload);
         }
-        if (schema.has(CONSENSUS_DISPUTE_COL)) {
-          // The FILTER placeholders sit in the SELECT list, so their parameters
-          // bind BEFORE the WHERE clause's.
-          const filters = DISPUTE_FIELDS.map(
-            (_f, i) => `COUNT(*) FILTER (WHERE ${pipeValueEquals(q(CONSENSUS_DISPUTE_COL))}) AS f_${i}`,
+
+        if (!wantsAll) {
+          Object.assign(payload, await distributionsFor(resolved as SentimentModel));
+          return chartResult(payload);
+        }
+
+        const byModel: Record<string, ModelBlock> = {};
+        // One block per model, fetched concurrently; assigned in panel order so
+        // `by_model` keeps the same key order as `models`.
+        const blocks = await Promise.all(models.map(distributionsFor));
+        models.forEach((m, i) => {
+          byModel[m.id] = itemAt(blocks, i);
+        });
+        payload.models = models.map((m) => m.id);
+        payload.by_model = byModel;
+
+        if (models.length > 1) {
+          // Agreement is measured on polarity: the field most likely to differ
+          // between models and the one whose number gets quoted the most.
+          const cols = models.map((m) => q(sentimentCols(m).polarity));
+          const scoredExpr = cols.map((c) => `NULLIF(trim(${c}), '') IS NOT NULL`).join(" AND ");
+          const sameExpr = cols.slice(1).map((c) => `${cols[0]} = ${c}`).join(" AND ");
+          const pairExprs = models.flatMap((a, i) =>
+            models.slice(i + 1).map((b) => ({
+              key: `${a.id}~${b.id}`,
+              sql: `COUNT(*) FILTER (WHERE ${q(sentimentCols(a).polarity)} = ${q(sentimentCols(b).polarity)} AND ${scoredExpr})`,
+            })),
           );
           const row = await queryOne(
-            `SELECT ${filters.join(", ")},
-                    COUNT(*) FILTER (WHERE NULLIF(trim(${q(CONSENSUS_DISPUTE_COL)}), '') IS NOT NULL) AS any_field
+            `SELECT COUNT(*) FILTER (WHERE ${scoredExpr}) AS scored,
+                    COUNT(*) FILTER (WHERE ${scoredExpr} AND ${sameExpr}) AS unanimous,
+                    ${pairExprs.map((p, i) => `${p.sql} AS pair_${i}`).join(", ")}
              FROM ${viewName("articles")} ${whereSql}`,
-            [...DISPUTE_FIELDS, ...params],
-          );
-          out.disputed = {
-            ...Object.fromEntries(DISPUTE_FIELDS.map((f, i) => [f, Number(row?.[`f_${i}`] ?? 0)])),
-            any: Number(row?.any_field ?? 0),
-            note:
-              "Fields the panel split on. On polarity and centrality a dispute is WHY the consensus is empty " +
-              "(no majority formed); on subjectivity the median still resolved, so a disputed row still carries " +
-              "a value. Read the articles behind these with search_by_sentiment(disputed=…).",
-          };
-        }
-        if (schema.has(CONSENSUS_INSTRUMENT_COL)) {
-          const rows = await query(
-            `SELECT ${q(CONSENSUS_INSTRUMENT_COL)} AS k, COUNT(*) AS c FROM ${viewName("articles")} ${whereSql}
-             GROUP BY 1 ORDER BY 2 DESC LIMIT 5`,
             params,
           );
-          const ids = rows.filter((r) => r.k !== null && r.k !== "").map((r) => [String(r.k), Number(r.c)]);
-          if (ids.length) out.instrument_ids = Object.fromEntries(ids);
+          const scoredN = Number(row?.scored ?? 0);
+          const unanimous = Number(row?.unanimous ?? 0);
+          const pairwise: Record<string, number> = {};
+          pairExprs.forEach((p, i) => {
+            pairwise[p.key] = Number(row?.[`pair_${i}`] ?? 0);
+          });
+          // Every count here — unanimous AND each pairwise one — is measured on
+          // the same base: articles all listed models scored. That is what makes
+          // the pairs comparable with one another, and it is also why a model
+          // with thinner coverage shrinks the base for pairs it is not part of.
+          // Say so, and carry the caveat of any model whose coverage differs (a
+          // short one shrinks the base; a wide one has rows the base leaves out)
+          // rather than leaving a
+          // reader to assume the base is the whole corpus.
+          const shortfalls = models.filter((m) => m.caveat);
+          payload.agreement = {
+            field: "polarity",
+            scored_by_all: scoredN,
+            unanimous,
+            unanimous_percent: scoredN ? Math.round((unanimous / scoredN) * 100) : 0,
+            pairwise,
+            base: `articles scored on polarity by all ${models.length} models (of ${total} matched)`,
+            ...(shortfalls.length
+              ? { base_caveats: Object.fromEntries(shortfalls.map((m) => [m.id, m.caveat as string])) }
+              : {}),
+          };
+
+          const field = args.agreement_field ?? "polarity";
+          const [a, b] = selectedPair;
+          if (!a || !b || a.id === b.id || !available.includes(a) || !available.includes(b)) {
+            return errorResult({ error: "compare_models must name two distinct available models", valid_values: available.map((m) => m.id) });
+          }
+          if (!schema.has(sentimentCols(a)[field]) || !schema.has(sentimentCols(b)[field])) {
+            return errorResult({ error: `Both selected models must have ${field} columns in this dataset revision` });
+          }
+          const labels = field === "polarity" ? POLARITY_VALUES : field === "centrality" ? CENTRALITY_VALUES : SUBJECTIVITY_VALUES;
+          const cells = await query(
+            `SELECT ${q(sentimentCols(a)[field])} AS ra, ${q(sentimentCols(b)[field])} AS rb, COUNT(*) AS c
+             FROM ${viewName("articles")} ${whereSql} GROUP BY 1, 2 ORDER BY 1, 2`,
+            params,
+          );
+          const counts: Record<string, Record<string, number>> = {};
+          for (const r of cells) {
+            const ka = String(r.ra ?? "");
+            const kb = String(r.rb ?? "");
+            if (!(labels as readonly string[]).includes(ka) || !(labels as readonly string[]).includes(kb)) continue;
+            counts[ka] ??= {};
+            counts[ka][kb] = Number(r.c);
+          }
+          const ordinal = labels.filter((label) => label !== "Non applicable");
+          const metrics = agreementMetrics(counts, ordinal);
+          payload.agreement_matrix = {
+            rows: a.id, cols: b.id, field, counts, matched_articles: total, ...metrics,
+            excluded_articles: total - metrics.common_scored,
+            notes: [
+              "Pair statistics use only articles with recognized labels from BOTH selected models; missing or unknown labels are excluded. The panel agreement above uses the all-model intersection.",
+              "Cohen's kappa includes Non applicable; quadratic weighted kappa excludes it and uses weighted_n. Null means undefined (empty population or degenerate marginals). Agreement is not accuracy or calibrated confidence.",
+              ...(field === "subjectivity" ? [SUBJECTIVITY_CAVEAT] : []),
+            ],
+          };
         }
-        out.coverage = coverage;
-        out.note =
-          "Majority of the generation-2 panel, computed upstream and served as stored; instrument_ids fingerprints " +
-          "the panel and rule behind each row. The threshold follows " +
-          "the votes ACTUALLY CAST (over half, minimum two), so an article one model skipped is still decided " +
-          "by the rest, and these counts can exceed agreement.scored_by_all. An empty polarity or centrality " +
-          "value means NO MAJORITY formed (or fewer than two models voted), never 'not computed'. No single model produced these, so do not " +
-          "attribute them to one.";
-        return out;
-      };
 
-      if (wantsConsensus) {
-        if (!schema.has(CONSENSUS_COLS.polarity)) {
-          return errorResult({ error: "This dataset revision carries no consensus columns" });
-        }
-        Object.assign(payload, await consensusBlock());
-        return chartResult(payload);
-      }
+        // "How often do they concur" is only half the question; the other half is
+        // what the panel concluded. Attached here so a caller comparing the six
+        // readings does not have to know a second call exists.
+        if (schema.has(CONSENSUS_COLS.polarity)) payload.consensus = await consensusBlock();
 
-      if (!wantsAll) {
-        Object.assign(payload, await distributionsFor(resolved as SentimentModel));
-        return chartResult(payload);
-      }
-
-      const byModel: Record<string, ModelBlock> = {};
-      // One block per model, fetched concurrently; assigned in panel order so
-      // `by_model` keeps the same key order as `models`.
-      const blocks = await Promise.all(models.map(distributionsFor));
-      models.forEach((m, i) => {
-        byModel[m.id] = itemAt(blocks, i);
+        return chartResult(payload, { preserveNulls: true });
       });
-      payload.models = models.map((m) => m.id);
-      payload.by_model = byModel;
-
-      if (models.length > 1) {
-        // Agreement is measured on polarity: the field most likely to differ
-        // between models and the one whose number gets quoted the most.
-        const cols = models.map((m) => q(sentimentCols(m).polarity));
-        const scoredExpr = cols.map((c) => `NULLIF(trim(${c}), '') IS NOT NULL`).join(" AND ");
-        const sameExpr = cols.slice(1).map((c) => `${cols[0]} = ${c}`).join(" AND ");
-        const pairExprs = models.flatMap((a, i) =>
-          models.slice(i + 1).map((b) => ({
-            key: `${a.id}~${b.id}`,
-            sql: `COUNT(*) FILTER (WHERE ${q(sentimentCols(a).polarity)} = ${q(sentimentCols(b).polarity)} AND ${scoredExpr})`,
-          })),
-        );
-        const row = await queryOne(
-          `SELECT COUNT(*) FILTER (WHERE ${scoredExpr}) AS scored,
-                  COUNT(*) FILTER (WHERE ${scoredExpr} AND ${sameExpr}) AS unanimous,
-                  ${pairExprs.map((p, i) => `${p.sql} AS pair_${i}`).join(", ")}
-           FROM ${viewName("articles")} ${whereSql}`,
-          params,
-        );
-        const scoredN = Number(row?.scored ?? 0);
-        const unanimous = Number(row?.unanimous ?? 0);
-        const pairwise: Record<string, number> = {};
-        pairExprs.forEach((p, i) => {
-          pairwise[p.key] = Number(row?.[`pair_${i}`] ?? 0);
-        });
-        // Every count here — unanimous AND each pairwise one — is measured on
-        // the same base: articles all listed models scored. That is what makes
-        // the pairs comparable with one another, and it is also why a model
-        // with thinner coverage shrinks the base for pairs it is not part of.
-        // Say so, and carry the caveat of any model whose coverage differs (a
-        // short one shrinks the base; a wide one has rows the base leaves out)
-        // rather than leaving a
-        // reader to assume the base is the whole corpus.
-        const shortfalls = models.filter((m) => m.caveat);
-        payload.agreement = {
-          field: "polarity",
-          scored_by_all: scoredN,
-          unanimous,
-          unanimous_percent: scoredN ? Math.round((unanimous / scoredN) * 100) : 0,
-          pairwise,
-          base: `articles scored on polarity by all ${models.length} models (of ${total} matched)`,
-          ...(shortfalls.length
-            ? { base_caveats: Object.fromEntries(shortfalls.map((m) => [m.id, m.caveat as string])) }
-            : {}),
-        };
-
-        const field = args.agreement_field ?? "polarity";
-        const [a, b] = selectedPair;
-        if (!a || !b || a.id === b.id || !available.includes(a) || !available.includes(b)) {
-          return errorResult({ error: "compare_models must name two distinct available models", valid_values: available.map((m) => m.id) });
-        }
-        if (!schema.has(sentimentCols(a)[field]) || !schema.has(sentimentCols(b)[field])) {
-          return errorResult({ error: `Both selected models must have ${field} columns in this dataset revision` });
-        }
-        const labels = field === "polarity" ? POLARITY_VALUES : field === "centrality" ? CENTRALITY_VALUES : SUBJECTIVITY_VALUES;
-        const cells = await query(
-          `SELECT ${q(sentimentCols(a)[field])} AS ra, ${q(sentimentCols(b)[field])} AS rb, COUNT(*) AS c
-           FROM ${viewName("articles")} ${whereSql} GROUP BY 1, 2 ORDER BY 1, 2`,
-          params,
-        );
-        const counts: Record<string, Record<string, number>> = {};
-        for (const r of cells) {
-          const ka = String(r.ra ?? "");
-          const kb = String(r.rb ?? "");
-          if (!(labels as readonly string[]).includes(ka) || !(labels as readonly string[]).includes(kb)) continue;
-          counts[ka] ??= {};
-          counts[ka][kb] = Number(r.c);
-        }
-        const ordinal = labels.filter((label) => label !== "Non applicable");
-        const metrics = agreementMetrics(counts, ordinal);
-        payload.agreement_matrix = {
-          rows: a.id, cols: b.id, field, counts, matched_articles: total, ...metrics,
-          excluded_articles: total - metrics.common_scored,
-          notes: [
-            "Pair statistics use only articles with recognized labels from BOTH selected models; missing or unknown labels are excluded. The panel agreement above uses the all-model intersection.",
-            "Cohen's kappa includes Non applicable; quadratic weighted kappa excludes it and uses weighted_n. Null means undefined (empty population or degenerate marginals). Agreement is not accuracy or calibrated confidence.",
-            ...(field === "subjectivity" ? [SUBJECTIVITY_CAVEAT] : []),
-          ],
-        };
-      }
-
-      // "How often do they concur" is only half the question; the other half is
-      // what the panel concluded. Attached here so a caller comparing the six
-      // readings does not have to know a second call exists.
-      if (schema.has(CONSENSUS_COLS.polarity)) payload.consensus = await consensusBlock();
-
-      return chartResult(payload, { preserveNulls: true });
     },
   );
 }
