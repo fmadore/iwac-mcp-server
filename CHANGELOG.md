@@ -6,6 +6,14 @@ full notes, which are also its GitHub Release body, live in
 Git history and on the [releases page](https://github.com/fmadore/iwac-mcp-server/releases).
 [docs/decisions.md](docs/decisions.md) records the decisions in force.
 
+## 6.5.1 (2026-12-06)
+
+Keyword sentiment distributions and corpus comparisons search the text once
+instead of once per figure, `get_similar_items` no longer returns fewer
+neighbours than clear `min_score`, chart views time out stalled queries and
+open only web links, and cancelled semantic searches report as cancellations.
+[Notes](docs/releases/v6.5.1.md).
+
 ## 6.5.0 (2026-11-30)
 
 The `iwac_research` prompt follows the skill's three research paths (concise,
