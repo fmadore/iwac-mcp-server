@@ -9,8 +9,11 @@ mcpb/server/
 mcpb/*.mcpb
 iwac-mcp-skill.zip
 .duckdb-binding-stash/
-# Crash-recovery manifest copy written by mcpb/scripts/pack-platforms.mjs
+# Manifest copy left by older pack-platforms.mjs runs; the current staging
+# packer never writes it, but still recovers one it finds.
 mcpb/manifest.json.orig
+# Local logs (release checks and the like)
+mcpb/*.log
 # Generated per-release by mcpb/scripts/make-server-json.mjs (embeds artifact
 # hashes) — regenerate, never hand-edit or commit.
 /server.json

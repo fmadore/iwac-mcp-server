@@ -161,9 +161,7 @@ const preflight = (base, origin) =>
 // Windows forcibly terminates a child on kill("SIGTERM"). Dispatch the same
 // handler over a test-only IPC channel there; POSIX exercises OS delivery.
 const windows = process.platform === "win32";
-const signalBridge = "data:text/javascript," + encodeURIComponent(
-  'process.once("message", () => process.emit("SIGTERM"))',
-);
+const signalBridge = `data:text/javascript,${encodeURIComponent('process.once("message", () => process.emit("SIGTERM"))')}`;
 const server = spawn(process.execPath, [...(windows ? ["--import", signalBridge] : []), serverJs, "--http"], {
   env: { ...baseEnv, IWAC_MCP_BEARER_TOKEN: TOKEN, IWAC_MCP_PUBLIC_URL: `${PUBLIC_URL}/` },
   stdio: windows ? ["ignore", "ignore", "inherit", "ipc"] : ["ignore", "ignore", "inherit"],

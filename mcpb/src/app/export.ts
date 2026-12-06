@@ -58,5 +58,7 @@ export function chartSvg(root: HTMLElement, result: ViewResult, payload: BasePay
   if (provenance?.snapshot_id) text(`Dataset snapshot: ${provenance.snapshot_id}`, 11, "var(--muted)");
   text(`Exported ${new Date().toISOString()}`, 11, "var(--muted)");
   y += 12;
+  // A standalone .svg file is XML, where <style> holds parsed character data:
+  // escaping the stylesheet is correct here, unlike in HTML's raw <style>.
   return `<svg xmlns="http://www.w3.org/2000/svg" data-theme="${theme}" viewBox="0 0 ${width} ${y}" width="${width}" height="${y}" style="font-family:system-ui,sans-serif"><style>${esc(styles)}</style><rect width="100%" height="100%" fill="${theme === "dark" ? "#17130f" : "#ffffff"}"/><title>${esc(result.title)}</title>${parts.join("")}</svg>`;
 }

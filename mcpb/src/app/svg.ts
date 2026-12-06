@@ -12,7 +12,8 @@
 // chart on islam.zmo.de stay recognisably related.
 //
 // Interactivity convention: clickable marks carry `data-key` (and sometimes
-// `data-key2`); views attach ONE delegated listener rather than N handlers.
+// `data-key2`); a view wires a handler on each mark (bounded by the payload
+// caps), and the view tools find marks by those attributes.
 import { clip, esc, fmtInt, fmtNum, palette, ramp } from "./theme.js";
 
 export interface Box {
