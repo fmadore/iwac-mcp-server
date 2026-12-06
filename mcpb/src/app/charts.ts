@@ -18,7 +18,7 @@
 // CSP: no external stylesheet, font, or script may load.
 import { App, type McpUiDisplayMode, type McpUiHostContext } from "@modelcontextprotocol/ext-apps";
 import { ViewRequests, wireActions } from "./actions.js";
-import { registerViewTools, type ViewToolResult } from "./appTools.js";
+import { registerViewTools, resolveMarkKey, type ViewToolResult } from "./appTools.js";
 import { ContextSync } from "./contextSync.js";
 import { buildModelContext } from "./modelContext.js";
 import { chartSvg } from "./export.js";
@@ -93,6 +93,10 @@ let rendered = false;
 let contextStatus: "pending" | "shared" | "failed" = "pending";
 let connected = false;
 const hostRequestOptions = { timeout: 5000 };
+/** A follow-up IWAC query is real work (a keyword aggregate takes seconds), so
+ * it gets far longer than a host request, but still a bound: a hung call must
+ * not leave the view busy for good. */
+const serverToolRequestOptions = { timeout: 90_000 };
 type ModelContext = ReturnType<typeof buildModelContext>;
 
 function selectionText(snapshot: ModelContext): string {
@@ -239,7 +243,7 @@ async function load(name: string, args: Record<string, unknown>, requireView = f
   }
   const ticket = requests.begin();
   try {
-    const result = await app.callServerTool({ name, arguments: args });
+    const result = await app.callServerTool({ name, arguments: args }, serverToolRequestOptions);
     if (!requests.isCurrent(ticket)) return { superseded: true };
     const next = readPayload(result);
     if (next.error) throw new Error(String(next.error));
@@ -614,9 +618,11 @@ registerViewTools(app, {
     }
     return act(() => action.run(ctx));
   },
-  openMark(key) {
-    const el = markElements().find((candidate) => markKey(candidate) === key);
-    if (!el) return Promise.resolve({ text: `No chart mark "${key}" in this view; call describe_view.`, isError: true });
+  openMark(requested) {
+    const elements = markElements();
+    const key = resolveMarkKey(elements.map(markKey).filter((k): k is string => k !== null), requested);
+    const el = key === undefined ? undefined : elements.find((candidate) => markKey(candidate) === key);
+    if (!el) return Promise.resolve({ text: `No chart mark "${requested}" in this view; call describe_view.`, isError: true });
     return act(() => el.dispatchEvent(new MouseEvent("click", { bubbles: true })));
   },
   show(tool, args) {

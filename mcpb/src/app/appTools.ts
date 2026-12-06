@@ -59,6 +59,27 @@ function oneLine(label: string): string {
   return flat.length > MAX_MARK_LABEL ? `${flat.slice(0, MAX_MARK_LABEL - 1)}…` : flat;
 }
 
+/** Longest mark key listed. Keys are collection text too (a heatmap key is
+ * both labels as JSON), so they are capped like labels; a capped key still
+ * opens its mark through resolveMarkKey. */
+export const MAX_MARK_KEY = 200;
+
+/** A key as describe_view lists it: whole, or cut to MAX_MARK_KEY with "…". */
+export function listedMarkKey(key: string): string {
+  return key.length > MAX_MARK_KEY ? `${key.slice(0, MAX_MARK_KEY - 1)}…` : key;
+}
+
+/**
+ * The mark a key names: an exact match, or, for a key describe_view cut short,
+ * the one mark that key is the listing of. Ambiguity resolves to nothing.
+ */
+export function resolveMarkKey(keys: readonly string[], key: string): string | undefined {
+  if (keys.includes(key)) return key;
+  if (!key.endsWith("…")) return undefined;
+  const hits = [...new Set(keys.filter((k) => listedMarkKey(k) === key))];
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
 const text = (result: ViewToolResult) => ({
   content: [{ type: "text" as const, text: result.text }],
   ...(result.isError ? { isError: true } : {}),
@@ -75,7 +96,7 @@ function inventory(driver: ViewDriver): string {
       ? `Chart marks (open_chart_mark key), ${marks.length > MAX_LISTED_MARKS ? `first ${MAX_LISTED_MARKS} of ${marks.length}` : marks.length}:\n` +
         marks
           .slice(0, MAX_LISTED_MARKS)
-          .map((m) => `- ${m.key}: ${oneLine(m.label)}`)
+          .map((m) => `- ${listedMarkKey(m.key)}: ${oneLine(m.label)}`)
           .join("\n")
       : "Chart marks: none open sources in this view.",
   ];

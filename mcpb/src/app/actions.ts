@@ -3,7 +3,9 @@ import type { Action, ViewContext } from "./shell.js";
 /** Keep action state independent from whether an operation replaces the view. */
 export function wireActions(root: HTMLElement, actions: Action[], ctx: ViewContext): void {
   for (const action of actions) {
-    const button = root.querySelector<HTMLButtonElement>(`#act-${action.id}`);
+    // Matched on the id itself rather than a `#act-…` selector, so no id can
+    // ever be read as selector syntax.
+    const button = [...root.querySelectorAll<HTMLButtonElement>("button[id]")].find((b) => b.id === `act-${action.id}`);
     button?.addEventListener("click", async () => {
       if (button.disabled) return;
       const label = button.textContent;

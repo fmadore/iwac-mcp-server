@@ -406,3 +406,23 @@ describe("topics view", () => {
     );
   });
 });
+
+describe("describe_view mark keys", async () => {
+  const { listedMarkKey, resolveMarkKey, MAX_MARK_KEY } = await import("../src/app/appTools.js");
+  const long = (tail: string) => `${"x".repeat(MAX_MARK_KEY + 20)}${tail}`;
+
+  it("lists short keys whole and cuts long ones", () => {
+    assert.equal(listedMarkKey("Benin"), "Benin");
+    const listed = listedMarkKey(long("a"));
+    assert.equal(listed.length, MAX_MARK_KEY);
+    assert.ok(listed.endsWith("…"));
+  });
+
+  it("opens a cut key's mark, and only when one mark matches", () => {
+    const keys = ["Benin", long("a")];
+    assert.equal(resolveMarkKey(keys, "Benin"), "Benin");
+    assert.equal(resolveMarkKey(keys, listedMarkKey(long("a"))), long("a"));
+    assert.equal(resolveMarkKey(keys, "Togo"), undefined);
+    assert.equal(resolveMarkKey([long("a"), long("b")], listedMarkKey(long("a"))), undefined);
+  });
+});

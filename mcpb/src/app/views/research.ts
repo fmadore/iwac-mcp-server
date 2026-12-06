@@ -136,14 +136,18 @@ export function readerView(p: ReaderPayload): ViewResult {
         ? "Text is truncated. Use the canonical source or a keyword excerpt tool for further reading."
         : undefined,
     ],
-    actions: [
-      {
-        id: "source",
-        label: "Open canonical source",
-        capability: "openLink",
-        run: (ctx) => ctx.openLink(p.url),
-      },
-    ],
+    // The URL is dataset text: only an http(s) one is offered to the host to
+    // open, rather than leaving every other scheme to the host's own checks.
+    actions: /^https?:\/\//i.test(String(p.url ?? ""))
+      ? [
+          {
+            id: "source",
+            label: "Open canonical source",
+            capability: "openLink",
+            run: (ctx) => ctx.openLink(p.url),
+          },
+        ]
+      : [],
     wire(root) {
       const url = root.querySelector<HTMLInputElement>(".source-url");
       url?.addEventListener("focus", () => url.select?.());
