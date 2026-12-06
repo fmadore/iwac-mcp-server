@@ -282,6 +282,17 @@ export async function aggregateChecks({ call, fail }) {
         : `min_score should filter stored and live alike: ${ids} (stored_count ${p.stored_count})`;
     },
   });
+  // min_score applies BEFORE the limit cut: with 103 dropped from the stored
+  // three, the live ranking fills its slot instead of the call returning two.
+  await call("get_similar_items", { id: "102", limit: 3, min_score: 0.085 }, {
+    structured: true,
+    check: (p) => {
+      const ids = p.neighbours?.map((n) => n.id).join();
+      return ids === "104,106,105" && p.stored_count === 2
+        ? null
+        : `a stored neighbour under min_score should leave its slot to the live ranking: ${ids} (stored_count ${p.stored_count})`;
+    },
+  });
   // An empty cell means "not computed yet": the live query answers.
   await call("get_similar_items", { id: "103", limit: 3 }, {
     structured: true,

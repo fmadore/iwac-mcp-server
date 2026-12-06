@@ -406,7 +406,14 @@ export function registerSemanticTools(server: Server): void {
         });
       }
       const skipped = listed.length - stored.length;
-      stored = stored.slice(0, limit);
+      // min_score is applied to the published list BEFORE the cut, so the live
+      // ranking below fills every slot a below-threshold stored neighbour would
+      // otherwise have taken. Scores are compared as reported (4 decimals).
+      const min = typeof args.min_score === "number" ? args.min_score : undefined;
+      const reported = (r: Row) => Math.round(Number(r.score) * 1e4) / 1e4;
+      const clears = (r: Row) => min === undefined || reported(r) >= min;
+      const present = stored;
+      stored = present.filter(clears).slice(0, limit);
 
       // Past the end of the published list the live ranking continues it. It
       // skips every listed id rather than starting at live rank 11, so a
@@ -419,7 +426,10 @@ export function registerSemanticTools(server: Server): void {
       // vector aborts the whole query with "left argument can not contain NULL
       // values". Materialising the filtered source removes the NULL from the
       // function's input entirely.
-      const listedIds = stored.map((r) => String(r.id));
+      // Every published neighbour in this snapshot is excluded, including those
+      // min_score dropped: the live ranking must not bring one back under a
+      // second, different score.
+      const listedIds = present.map((r) => String(r.id));
       const notListed = listedIds.length ? ` AND id NOT IN (${listedIds.map(() => "?").join(", ")})` : "";
       const live =
         stored.length < limit
@@ -442,7 +452,6 @@ export function registerSemanticTools(server: Server): void {
             )
           : [];
 
-      const min = typeof args.min_score === "number" ? args.min_score : undefined;
       const keep = (rows: Row[]) =>
         rows
           .filter((r) => Number.isFinite(Number(r.score)))
@@ -450,7 +459,7 @@ export function registerSemanticTools(server: Server): void {
             const rec: Record<string, unknown> = {
               id: String(r.id),
               title: clipTitle(r.title),
-              score: Math.round(Number(r.score) * 1e4) / 1e4,
+              score: reported(r),
               url: itemUrl(String(r.id)),
             };
             for (const c of extra) if (r[c] != null && String(r[c]).trim() !== "") rec[c] = String(r[c]);
@@ -460,7 +469,7 @@ export function registerSemanticTools(server: Server): void {
       const fromStored = keep(stored);
       const fromLive = keep(live);
       const neighbours = [...fromStored, ...fromLive];
-      const neighboursSource = !stored.length ? "live" : fromLive.length ? "related_articles+live" : "related_articles";
+      const neighboursSource = !present.length ? "live" : fromLive.length ? "related_articles+live" : "related_articles";
 
       const reprints = neighbours.filter((r) => (r.score as number) >= NEAR_DUPLICATE).length;
       return chartResult({
