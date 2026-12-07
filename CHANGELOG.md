@@ -6,6 +6,12 @@ full notes, which are also its GitHub Release body, live in
 Git history and on the [releases page](https://github.com/fmadore/iwac-mcp-server/releases).
 [docs/decisions.md](docs/decisions.md) records the decisions in force.
 
+## 6.6.0 (2026-12-07)
+
+Index entries and references carry `same_as`, their Wikidata, ORCID and
+OpenAlex URLs, and `search_index` / `search_references` look a record up by
+any of those ids or by DOI, bare or as a URL. [Notes](docs/releases/v6.6.0.md).
+
 ## 6.5.1 (2026-12-06)
 
 Keyword sentiment distributions and corpus comparisons search the text once

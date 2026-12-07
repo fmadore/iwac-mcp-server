@@ -129,10 +129,10 @@ Semantic similarity over article title + full text, embedded with EmbeddingGemma
 
 ### search_index
 Search the ~5,000 authority records by name.
-- `keyword`: matched against the entry title (accent-insensitive)
+- `keyword`: matched against the entry title (accent-insensitive), or an identifier — a Wikidata QID, ORCID iD or OpenAlex author id (`A…`), bare or as a URL — which finds the one record that carries it
 - `index_type` (optional): exact type, **validated** (accents optional) — Personnes | Lieux | Organisations | Événements | Sujets | Notices d'autorité; an unrecognised value errors with `valid_values`
 - `limit` (default 20, max 100), `offset`
-- Returns: id, title, type, description, frequency, first_occurrence, last_occurrence, countries, url
+- Returns: id, title, type, description, frequency, first_occurrence, last_occurrence, countries, url, and `same_as` where curated: the entry's Wikidata, ORCID and OpenAlex URLs (Wikidata on ~2,900 of ~6,500 entries; ORCID ~120 and OpenAlex ~220, persons only, mostly scholars). An ORCID/OpenAlex id identifies the authority record, not every press item linked to it: a homonym in the press can be linked to a scholar's record, so check before attributing a mention to the scholar.
 
 ### search_by_sentiment
 Filter articles by **`claude-haiku-5-5`** sentiment labels (exact match, accents optional; the default model since server 6.0.0, `gpt-5-6-luna` before). One model's reading, not a consensus — say so when reporting, and use `get_sentiment_distribution(model="all")` to see how far the other five agree.
@@ -157,7 +157,7 @@ Search the 1,501 Islamic publications (mostly complete periodical issues; OCR is
 
 ### search_references
 Search the 864 academic references. The records are multilingual: search title/abstract keywords in French and English when relevant. Metadata/filter values such as `reference_type` and `language` use French labels.
-- `keyword` (optional): every word must occur in the title + abstract; quote a phrase to match it as written. Try French and English concept terms when searching abstracts.
+- `keyword` (optional): every word must occur in the title + abstract; quote a phrase to match it as written. Try French and English concept terms when searching abstracts. A DOI, Wikidata QID or OpenAlex work id (`W…`), bare or as a URL, looks that reference up instead.
 - `author` (optional)
 - `reference_type` (optional), substring match. Values: Article de revue (298) | Chapitre de livre (246) | Livre (101) | Mémoire de maitrise (62) | Rapport (49) | Thèse de doctorat (42) | Communication scientifique | Compte rendu de livre | Article d'encyclopédie | Mémoire de licence | Article de blog | Working paper. Use the full label — "Livre" alone also matches "Chapitre de livre" and "Compte rendu de livre".
 - `subject` (optional): sparse, ~27% tagged
@@ -224,7 +224,7 @@ Full article detail.
 ### get_reference
 Full bibliographic record for one academic reference.
 - `reference_id` (int)
-- Returns the complete abstract (51% have one), subjects, DOI, external_url, host-work details (book_title, volume, issue, pages), language, country
+- Returns the complete abstract (51% have one), subjects, DOI, external_url, `same_as` (Wikidata URL for nearly all, OpenAlex work URL for ~45%), host-work details (book_title, volume, issue, pages), language, country
 
 ### get_publication_fulltext
 OCR text of one publication. Two modes:
@@ -255,7 +255,7 @@ Full photograph record.
 - Returns id, identifier, title, type, creator, date, country, spatial, coordinates, subject, caption (`description`, rarely present), rights, `iiif_manifest`, `thumbnail`, full-resolution `image_url`, and IWAC URL. URLs only — the server never returns image bytes.
 
 ### get_index_entry
-Detailed index entry. **Raw dataset columns, French names** (Titre, Titre alternatif, Type, Description, Prénom, Nom, Coordonnées, frequency, first/last_occurrence, countries…).
+Detailed index entry. **Raw dataset columns, French names** (Titre, Titre alternatif, Type, Description, Prénom, Nom, Coordonnées, frequency, first/last_occurrence, countries, bare `wikidata` / `orcid` / `openalex` ids…), plus `same_as`: the same ids as linkable URLs. Cite those URLs, not ones built from the bare ids.
 - `entry_id` (int)
 
 ---

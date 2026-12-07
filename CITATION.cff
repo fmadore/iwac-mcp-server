@@ -26,8 +26,8 @@ identifiers:
     value: 10.5281/zenodo.21805837
     description: "Concept DOI for all versions of the software."
 license: MIT
-version: 6.5.1
-date-released: 2026-12-06
+version: 6.6.0
+date-released: 2026-12-07
 keywords:
   - Model Context Protocol
   - MCP server

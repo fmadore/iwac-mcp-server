@@ -12,6 +12,8 @@ import {
   detailResult,
   errorResult,
   allTermsFilter,
+  externalIdFilter,
+  externalIdKey,
   likeFilterIfExists,
   pipeValueFilterIfExists,
   pubDateOrder,
@@ -36,7 +38,8 @@ export function registerReferenceTools(server: Server): void {
       description:
         "Search academic references (journal articles, book chapters, theses, books, reports) by keyword and metadata. " +
         "`keyword` requires every word in the title + abstract (\"quote\" a phrase). References are multilingual: try French and English title/abstract keywords when relevant; metadata/filter values such as `reference_type` and `language` use French labels. " +
-        "Results include a short abstract snippet — use get_reference for the full abstract and bibliographic detail.",
+        "A `keyword` that is a DOI, Wikidata QID or OpenAlex work id (bare or as a URL) looks that reference up instead. " +
+        "Results include a short abstract snippet — use get_reference for the full abstract, bibliographic detail and `same_as` (Wikidata / OpenAlex URLs).",
       inputSchema: z.strictObject({
         keyword: z.string().optional().describe('French or English concept keyword; every word must occur in the title + abstract; "quote" a phrase'),
         author: z.string().optional(),
@@ -69,8 +72,17 @@ export function registerReferenceTools(server: Server): void {
       const where: string[] = [];
       const params: Bindable[] = [];
 
-      const keywordError = allTermsFilter(schema, where, params, TEXT_COLS.references, args.keyword);
-      if (keywordError) return errorResult({ error: keywordError });
+      // A pasted identifier names one record; matching it as title/abstract
+      // words would find nothing, so it replaces the keyword filter.
+      const idKey = externalIdKey(args.keyword);
+      const idFilter = idKey?.column === "orcid" ? null : externalIdFilter(schema, idKey);
+      if (idFilter) {
+        where.push(idFilter.sql);
+        params.push(idFilter.param);
+      } else {
+        const keywordError = allTermsFilter(schema, where, params, TEXT_COLS.references, args.keyword);
+        if (keywordError) return errorResult({ error: keywordError });
+      }
       likeFilterIfExists(schema, where, params, "author", args.author);
       likeFilterIfExists(schema, where, params, "type", args.reference_type);
       pipeValueFilterIfExists(schema, where, params, "subject", args.subject);
@@ -99,7 +111,8 @@ export function registerReferenceTools(server: Server): void {
       ...toolMeta("Get reference details"),
       description:
         "Full bibliographic record for one academic reference (by id), including the complete abstract " +
-        "(present for ~51% of references), subjects, DOI/URL, and host-work details (book, volume, issue, pages).",
+        "(present for ~51% of references), subjects, DOI/URL, `same_as` (Wikidata and OpenAlex work URLs), " +
+        "and host-work details (book, volume, issue, pages).",
       inputSchema: z.strictObject({ reference_id: z.number().int() }),
     },
     ({ reference_id }) => detailResult("references", "Reference", reference_id),

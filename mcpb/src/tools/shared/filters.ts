@@ -170,6 +170,39 @@ export function pipeValueFilterIfExists(
   params.push(value);
 }
 
+/**
+ * An external identifier pasted as a keyword: a Wikidata QID, an ORCID iD, an
+ * OpenAlex author (`A…`) or work (`W…`) id, or a DOI, bare or as its URL. The
+ * dataset stores them bare in pipe-separated `wikidata` / `orcid` / `openalex` /
+ * `doi` columns, so the URL forms an agent copies from another tool are cut down
+ * to that bare id here. Returns null for anything else, which keeps the ordinary
+ * name/keyword matching untouched.
+ */
+export function externalIdKey(raw: string | undefined): { column: string; value: string } | null {
+  let value = raw?.replaceAll('"', "").trim() ?? "";
+  if (!value || /\s/.test(value)) return null;
+  const doi = value.match(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:)?(10\.\d{4,9}\/\S+)$/i);
+  if (doi?.[1]) return { column: "doi", value: doi[1] };
+  if (/^https?:\/\//i.test(value)) value = value.replace(/[/#?]+$/, "").split(/[/#]/).pop() ?? "";
+  if (/^Q\d+$/i.test(value)) return { column: "wikidata", value: value.toUpperCase() };
+  if (/^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/i.test(value)) return { column: "orcid", value: value.toUpperCase() };
+  if (/^[AW]\d{5,}$/i.test(value)) return { column: "openalex", value: value.toUpperCase() };
+  return null;
+}
+
+/**
+ * The predicate for an `externalIdKey` match: the id equals one pipe-separated
+ * value of its column. Null when the column is absent from this dataset
+ * revision, so an older pinned revision falls back to plain keyword matching.
+ */
+export function externalIdFilter(
+  schema: Set<string>,
+  key: { column: string; value: string } | null,
+): { sql: string; param: string } | null {
+  if (!key || !schema.has(key.column)) return null;
+  return { sql: pipeValueEquals(q(key.column)), param: key.value };
+}
+
 export function pipeValueEquals(colExpr: string): string {
   return (
     `list_contains(list_transform(str_split(coalesce(${colExpr}, ''), '|'), ` +

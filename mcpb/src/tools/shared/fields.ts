@@ -104,6 +104,34 @@ const snippetExpr = (column: string, max = 320): string =>
   `WHEN length(${q(column)}) <= ${max} THEN ${q(column)} ` +
   `ELSE substr(${q(column)}, 1, ${max}) || '…' END`;
 
+/**
+ * Where each external identifier column resolves. The dataset stores the bare
+ * ids (`Q…`, `0000-…`, `A…`/`W…`) pipe-separated; the server returns them as
+ * URLs because its instructions let a client link only URLs a tool returned.
+ */
+const EXTERNAL_ID_PREFIX: Record<string, string> = {
+  wikidata: "https://www.wikidata.org/wiki/",
+  orcid: "https://orcid.org/",
+  openalex: "https://openalex.org/",
+};
+
+/**
+ * `same_as`: every Wikidata / ORCID / OpenAlex URL of a record, in that order,
+ * in one list (schema.org `sameAs`, owl:sameAs). Each URL names its authority,
+ * so one key serves all three at the cost of one. NULL when the record has
+ * none, which the result compaction drops. Exported for get_index_entry, which
+ * selects raw columns and appends this alongside them.
+ */
+export function sameAsField(cols: readonly string[]): { expr: string; requires: string[] } {
+  const lists = cols.map(
+    (c) =>
+      `list_transform(list_filter(list_transform(str_split(coalesce(${q(c)}, ''), '|'), ` +
+      `lambda x: trim(x)), lambda x: x <> ''), lambda x: '${EXTERNAL_ID_PREFIX[c]}' || x)`,
+  );
+  const all = lists.length === 1 ? lists[0] : `list_concat(${lists.join(", ")})`;
+  return { expr: `CASE WHEN len(${all}) = 0 THEN NULL ELSE ${all} END`, requires: [...cols] };
+}
+
 /** Truncated abstract for reference search results (full text via get_reference). */
 const ABSTRACT_SNIPPET_EXPR = snippetExpr("abstract");
 
@@ -235,6 +263,8 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
     { expr: "language", views: ["detail", "fetch", "summary"] },
     { expr: "country", views: ["detail", "fetch", "summary"] },
     { expr: "doi", views: ["detail", "fetch", "summary"] },
+    // Wikidata (983 of 985) and OpenAlex work (444) URLs of the reference.
+    { ...sameAsField(["wikidata", "openalex"]), alias: "same_as", views: ["detail", "fetch"] },
     { expr: '"URL"', alias: "external_url", requires: ["URL"], views: ["detail"] },
     { expr: "is_part_of", views: ["detail"] },
     { expr: "review_of", views: ["detail"] },
@@ -291,6 +321,12 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
     },
     { expr: '"Type"', alias: "type", requires: ["Type"], views: ["fetch", "summary"] },
     { expr: "frequency", views: ["fetch", "summary", "list"] },
+    // Wikidata, ORCID and OpenAlex author URLs (Dec 2026: Wikidata on 2,894 of
+    // 6,561 entries; ORCID 121 and OpenAlex 221, persons only). An ORCID or
+    // OpenAlex id identifies the AUTHORITY record (usually a scholar), not
+    // every press mention linked to it. Kept out of the frequency lists, which
+    // rank names rather than resolve them.
+    { ...sameAsField(["wikidata", "orcid", "openalex"]), alias: "same_as", views: ["fetch", "summary"] },
     { expr: "first_occurrence", views: ["fetch", "summary"] },
     { expr: "last_occurrence", views: ["fetch", "summary"] },
     // The uncountried lists (list_subjects) omit this; the country-filtered ones

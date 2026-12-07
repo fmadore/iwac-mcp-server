@@ -1,4 +1,4 @@
-import { equal, rejects } from "node:assert/strict";
+import { deepEqual, equal, rejects } from "node:assert/strict";
 import { test } from "node:test";
 import { withFixtureScope } from "./_fixture-client.mjs";
 
@@ -174,4 +174,44 @@ test("private mode reports its repository and actual OCR coverage", async () => 
     else process.env.IWAC_PRIVATE_DATASET = previous;
     await fs.rm(base, { recursive: true, force: true });
   }
+});
+
+test("authority and reference identifiers come back as same_as URLs and resolve as lookups", async () => {
+  await withFixtureScope(async (scope) => {
+    const { client } = await scope.connect({ name: "external-ids", stderr: "ignore" });
+    const call = async (name, args) => JSON.parse((await client.callTool({ name, arguments: args })).content[0].text);
+    const person = [
+      "https://www.wikidata.org/wiki/Q1374085",
+      "https://www.wikidata.org/wiki/Q999999999",
+      "https://orcid.org/0000-0003-0959-2092",
+      "https://openalex.org/A5000010243",
+    ];
+
+    for (const keyword of ["https://orcid.org/0000-0003-0959-2092", "a5000010243", "Q999999999", "http://www.wikidata.org/entity/Q1374085"]) {
+      const env = await call("search_index", { keyword });
+      equal(env.results.map((r) => r.id).join(), "403", `search_index finds the person by ${keyword}`);
+      deepEqual(env.results[0].same_as, person);
+    }
+    // A pipe-split exact match: a prefix of a stored QID is not a match.
+    equal((await call("search_index", { keyword: "Q137408" })).total_matches, 0);
+    // Name search still works, and a record with no identifier carries no key.
+    const byName = await call("search_index", { keyword: "Ouagadougou" });
+    equal(byName.results[0].same_as, undefined);
+
+    const entry = await call("get_index_entry", { entry_id: 403 });
+    equal(entry.orcid, "0000-0003-0959-2092", "raw columns stay");
+    deepEqual(entry.same_as, person);
+
+    for (const keyword of ["W1000000001", "https://openalex.org/W2567101835", "https://doi.org/10.1000/TEST-301", "Q58165678"]) {
+      const env = await call("search_references", { keyword });
+      equal(env.results.map((r) => r.id).join(), "301", `search_references finds the work by ${keyword}`);
+    }
+    // An ORCID names a person, never a reference.
+    equal((await call("search_references", { keyword: "0000-0003-0959-2092" })).total_matches, 0);
+    deepEqual((await call("get_reference", { reference_id: 301 })).same_as, [
+      "https://www.wikidata.org/wiki/Q58165678",
+      "https://openalex.org/W2567101835",
+      "https://openalex.org/W1000000001",
+    ]);
+  });
 });

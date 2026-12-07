@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ensureView, getById, q, type Bindable } from "../db.js";
+import { ensureView, getById, q, selectList, type Bindable } from "../db.js";
 import {
   capOffset,
   colsFor,
@@ -8,6 +8,8 @@ import {
   equalsFilterIfExists,
   errorResult,
   escapeLike,
+  externalIdFilter,
+  externalIdKey,
   foldedLike,
   INDEX_TYPES,
   indexFreqOrder,
@@ -17,6 +19,7 @@ import {
   pipeValueFilterIfExists,
   resolveLimit,
   runListQuery,
+  sameAsField,
   textResult,
   toolMeta,
   validateEnum,
@@ -30,10 +33,16 @@ export function registerIndexTools(server: Server): void {
     {
       ...toolMeta("Search authority index"),
       description:
-        "Search the IWAC authority index (persons, places, organisations, events, subjects) by name. " +
-        "Accent/case-insensitive.",
+        "Search the IWAC authority index (persons, places, organisations, events, subjects) by name, " +
+        "or look one up by its Wikidata QID, ORCID iD or OpenAlex author id (bare or as a URL). " +
+        "Accent/case-insensitive. Rows carry `same_as`: the entry's Wikidata / ORCID / OpenAlex URLs, where curated.",
       inputSchema: z.strictObject({
-        keyword: z.string().describe('Every word must occur in the entry title (any order); "quote" a phrase, or give a whole alternate title'),
+        keyword: z
+          .string()
+          .describe(
+            'Every word must occur in the entry title (any order); "quote" a phrase, give a whole alternate title, ' +
+              "or an identifier (Q55725595, 0000-0003-0959-2092, A5000010243)",
+          ),
         index_type: z
           .string()
           .optional()
@@ -71,6 +80,13 @@ export function registerIndexTools(server: Server): void {
         namePredicates.push(pipeValueEquals(q("Titre alternatif")));
         params.push(args.keyword.replaceAll('"', "").trim());
       }
+      // An identifier is matched exactly against its own column and OR-ed in, so
+      // it adds the one record it names without disturbing title matching.
+      const idFilter = externalIdFilter(schema, externalIdKey(args.keyword));
+      if (idFilter) {
+        namePredicates.push(idFilter.sql);
+        params.push(idFilter.param);
+      }
       if (namePredicates.length === 0) {
         return errorResult({ error: "The index subset has no title columns in this dataset revision" });
       }
@@ -97,12 +113,17 @@ export function registerIndexTools(server: Server): void {
       ...toolMeta("Get index entry details"),
       description:
         "Get full details of an authority index record (person, place, organisation, event, subject) by id " +
-        "(raw dataset columns, French names — Titre, Prénom, Coordonnées…).",
+        "(raw dataset columns, French names — Titre, Prénom, Coordonnées…), plus `same_as`: its Wikidata, " +
+        "ORCID and OpenAlex URLs where curated.",
       inputSchema: z.strictObject({ entry_id: z.number().int() }),
     },
     async ({ entry_id }) => {
-      await ensureView("index");
-      const row = await getById("index", "*", entry_id);
+      const schema = await ensureView("index");
+      // Raw columns (bare ids included), plus the same `same_as` URLs that
+      // search_index rows carry, so the entry can be linked out as returned.
+      const sameAs = sameAsField(["wikidata", "orcid", "openalex"]);
+      const extra = selectList(schema, [[sameAs.expr, "same_as", sameAs.requires]]);
+      const row = await getById("index", extra ? `*, ${extra}` : "*", entry_id);
       if (!row) return errorResult({ error: `Index entry ${entry_id} not found` });
       return textResult(row);
     },

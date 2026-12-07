@@ -468,6 +468,24 @@ const SUBSET_SQL = {
   `,
 };
 
+/** Wikidata / ORCID / OpenAlex ids per subset, keyed by o:id. */
+const EXTERNAL_IDS = {
+  index: {
+    columns: ["wikidata", "orcid", "openalex"],
+    rows: {
+      401: { wikidata: "Q962" },
+      403: { wikidata: "Q1374085|Q999999999", orcid: "0000-0003-0959-2092", openalex: "A5000010243" },
+    },
+  },
+  references: {
+    columns: ["wikidata", "openalex"],
+    rows: {
+      301: { wikidata: "Q58165678", openalex: "W2567101835|W1000000001" },
+      302: { wikidata: "Q58165679" },
+    },
+  },
+};
+
 /**
  * What the fixtures are a function of: this script and the DuckDB build that
  * writes the parquet. `npm test` runs this before each of its suites, so
@@ -555,6 +573,20 @@ async function main() {
           `UPDATE ${table} SET "hijri_year" = ${hy}, "hijri_month" = ${hm}, "hijri_day" = ${hd}
            WHERE pub_date = '${greg}'`,
         );
+      }
+    }
+    // External identifiers (Dec 2026): bare ids, pipe-separated, '' where a
+    // record has none, as the public parquet stores them. One person carries
+    // all three; one reference carries two OpenAlex ids, as four live ones do.
+    if (EXTERNAL_IDS[subset]) {
+      const { columns, rows } = EXTERNAL_IDS[subset];
+      for (const col of columns) {
+        await conn.run(`ALTER TABLE ${table} ADD COLUMN ${col} VARCHAR`);
+        await conn.run(`UPDATE ${table} SET ${col} = ''`);
+      }
+      for (const [oid, values] of Object.entries(rows)) {
+        const set = Object.entries(values).map(([c, v]) => `${c} = '${v}'`).join(", ");
+        await conn.run(`UPDATE ${table} SET ${set} WHERE CAST("o:id" AS VARCHAR) = '${oid}'`);
       }
     }
     // NULL, not '', where a row has no list: the parquet stores a null cell.
