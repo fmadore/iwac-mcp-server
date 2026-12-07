@@ -6,6 +6,12 @@ full notes, which are also its GitHub Release body, live in
 Git history and on the [releases page](https://github.com/fmadore/iwac-mcp-server/releases).
 [docs/decisions.md](docs/decisions.md) records the decisions in force.
 
+## 6.6.1 (2026-12-07)
+
+DuckDB 2.0.1, security fixes in indirect dependencies (`cross-spawn`,
+`glob`, `minimatch`) and a refreshed Node 24 base image. Tools and results
+are unchanged. [Notes](docs/releases/v6.6.1.md).
+
 ## 6.6.0 (2026-12-07)
 
 Index entries and references carry `same_as`, their Wikidata, ORCID and
