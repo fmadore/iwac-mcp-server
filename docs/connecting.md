@@ -269,6 +269,9 @@ question — Claude plans the searches for you.
   versions there before connecting; it lists no tools and needs no login. A
   self-hosted server sets `IWAC_MCP_PUBLIC_URL` to its own public URL so the
   card names it (see the [server README](../mcpb/README.md)).
+- **Privacy.** The server needs no account and keeps no record of what you
+  search; the web server logs only technical request data. See the
+  [privacy policy](privacy.md).
 - **Only add connectors you trust.** This one is read-only and maintained by the
   collection's editor, but it is good general practice with any MCP server.
 

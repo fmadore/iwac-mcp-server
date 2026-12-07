@@ -29,6 +29,7 @@
     "semantic-search"
   ],
   "privacy_policies": [
+    "https://github.com/fmadore/iwac-mcp-server/blob/main/docs/privacy.md",
     "https://huggingface.co/privacy"
   ],
   "server": {
