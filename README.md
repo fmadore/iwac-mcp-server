@@ -398,6 +398,12 @@ If the software helped you reach a finding, please cite the
 [collection itself](https://islam.zmo.de/s/westafrica/) as well — that is where
 the curatorial work lives.
 
+## Privacy
+
+No accounts, cookies or analytics; the hosted endpoint does not log search
+terms, and the desktop extension keeps every search on your computer. See the
+[privacy policy](docs/privacy.md).
+
 ## License
 
 [MIT](LICENSE)

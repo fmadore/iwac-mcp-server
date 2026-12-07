@@ -73,11 +73,13 @@
   - [ ] Documentation URL: the README works, but a short page aimed at
     researchers (what the connector reads, example prompts) would serve the
     listing better. Public docs are required by the publish date.
-  - [ ] Privacy policy URL. The manifest's `privacy_policies` points at Hugging
-    Face's policy, which covers the dataset host, not this server. The hosted
-    endpoint needs its own: what the proxy logs, retention, no conversation data
-    kept, contact. (The page's README-section rule applies to local
-    connectors; the URL is required for every listing.)
+  - [ ] Privacy policy URL. Drafted 2026-12-07 as [`docs/privacy.md`](docs/privacy.md)
+    (hosted endpoint, desktop extension, self-hosted; nginx logs no request
+    bodies, size-capped Docker log rotation, no telemetry) and listed first in
+    the manifest's `privacy_policies`. Still to do: confirm with ZMO / Bayreuth
+    who the data controller is, and use the `main` URL once merged
+    (`https://github.com/fmadore/iwac-mcp-server/blob/main/docs/privacy.md`).
+    It also serves the ChatGPT plugin listing, which requires one.
   - [ ] **3 to 5 carousel screenshots**: PNG, at least 1000 px wide, cropped
     to the app response without the prompt, each with its prompt text supplied
     separately; no GIF or video. `mcpb/scripts/capture-charts.mjs` already
