@@ -125,7 +125,7 @@
   from `__IWAC_VERSION__`, and one `streamable-http` remote only when the new
   `IWAC_MCP_PUBLIC_URL` is set (the schema allows absolute URLs only), listing
   2026-07-28 plus the SDK's `SUPPORTED_PROTOCOL_VERSIONS`. The modern list is
-  internal to SDK 2.4, so `test/http-server.test.mjs` checks it against the
+  internal to SDK 2.4 and 2.5, so `test/http-server.test.mjs` checks it against the
   live `server/discover`. Served without the bearer and for every `Origin`
   (`*`, as the spec requires), `Cache-Control: public, max-age=3600`, ETag and
   304; unit tests in `test/server-card.test.ts`. IWAC-docker: `ETag` added to
@@ -136,30 +136,38 @@
   card cannot use (its `name` needs a namespace slash); the spec says the two
   SHOULD NOT contradict, so consider aligning `serverInfo.name` in a major.
 
-- [ ] **Get ready for MCP TypeScript SDK 2.5.** Pending `.changeset/` entries on
-  `modelcontextprotocol/typescript-sdk` main (checked 2026-11-18; latest
-  release still v2.4.0):
-  - `registerTool` will type-check a callback's successful result against its
-    `outputSchema`: `structuredContent` must match, a result typed as plain
-    `CallToolResult` (or a helper returning one) stops compiling, and values
-    built from a wider type than the schema (a `string` for an enum) fail.
-    Expect work in the tools that declare `outputSchema`.
-  - `@opentelemetry/api` (`^1.9.0`) becomes a **required peer dependency** of
-    `@modelcontextprotocol/server` and `client`: the SDK emits spans and
-    duration histograms (a no-op without an OpenTelemetry SDK; `openTelemetry:
-    false` turns it off). The esbuild bundle inlines the SDK, so the import
-    must resolve at bundle time (add it as a dependency, inline it or mark it
-    external deliberately), and `pack-platforms.mjs`'s `runtimeClosure()` does
-    not follow peers, so an external copy would not ship unless declared.
-  - An experimental `extensions` option on `McpServer` (`{ id, setup(ctx) }`)
-    may change how the Skills extension attaches; `SkillsExtension.attach` is
-    what `src/tools/skills.ts` uses today.
-  - A result with `structuredContent` and no `content` gets an automatic text
-    block holding the serialized JSON. Check that no tool returns
-    `structuredContent` without `content`: one that did would start paying
-    for its payload twice in tokens.
-  - A `logger` option on `McpServer` / `createMcpHandler` can route SDK
-    diagnostics through the server's own stderr logging instead of `console`.
+- [x] **Move to MCP TypeScript SDK 2.5.0** (released 2026-12-08). Server and
+  client bumped to `~2.5.0` with no code change; typecheck, lint, build and
+  every `npm test` suite pass. What the pending changesets suggested versus
+  what shipped:
+  - Output-schema type checking of tool results is **opt-in** (type a callback
+    as `ToolCallback<typeof inputSchema, typeof outputSchema>`), so nothing
+    stopped compiling.
+  - `@opentelemetry/api` (`~1.9.0`) is a regular dependency, not a peer:
+    esbuild inlines it (bundle +20 KB) and the packaging tests pass. Spans are
+    off unless `openTelemetry: true` is passed.
+  - `SkillsExtension` is unchanged from 2.4.0 (identical type definitions), so
+    `attach()` still applies; the new experimental `extensions: [{ id,
+    setup(ctx) }]` option is not needed for it yet.
+  - A result with `structuredContent` and no `content` now gets a JSON text
+    block. Every IWAC result helper already sends `content`, so no change.
+  - Stricter `x-mcp-header` checks (400 / -32020) do not apply: no tool
+    declares one.
+  - `SUPPORTED_MODERN_PROTOCOL_VERSIONS` is still not exported, so
+    `src/serverCard.ts` keeps naming 2026-07-28 itself.
+
+- [ ] **Follow-ups from SDK 2.5** (optional):
+  - Pass `logger` to `McpServer` in `createServer()`. Without one the SDK
+    sends debug diagnostics to `console.debug`, which Node writes to stdout,
+    the stdio JSON-RPC channel. 2.5.0 has no debug call sites, so this is
+    latent; routing `warn` to `console.error` with the `[iwac]` prefix (and
+    dropping or redirecting `debug`) removes the risk.
+  - Opt the tools that declare an `outputSchema` into typed results. Needs
+    `structuredResult()` / `viewResult()` to become generic, since they
+    return `Record<string, unknown>` today.
+  - OpenTelemetry (`openTelemetry: true`) only pays off with an OTel SDK and
+    exporter in the deployment; the JSON `/metrics` endpoint covers today's
+    needs.
 
 - [ ] **Code-sign the `.mcpb`** with a trusted code-signing cert
   (DigiCert / SSL.com, ~$100/yr) so Claude Desktop stops showing the generic
@@ -315,7 +323,7 @@
   the same manifest); and every file stays in `resources/list` with its title
   and summary, through a small `SkillSource` whose `listResources()` lists them,
   because the SDK's catalogue lists only SKILL.md and hosts without the
-  extension find the references there. The SDK is pinned to `~2.4.0` because
+  extension find the references there. The SDK is pinned to its minor because
   `attach()` is experimental; `test/skills.test.mjs` verifies through
   `SkillsClient`. SEP-2640 itself is Final (extension id
   `io.modelcontextprotocol/skills`, checked 2026-11-18), so the pin guards the

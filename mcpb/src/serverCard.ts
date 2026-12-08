@@ -58,7 +58,7 @@ const ICON_SRC = "https://raw.githubusercontent.com/fmadore/iwac-mcp-server/main
  * The 2025-era list is the SDK's exported `SUPPORTED_PROTOCOL_VERSIONS`, the
  * versions `initialize` accepts. The 2026-07-28 era is negotiated through
  * `server/discover`, whose list (`SUPPORTED_MODERN_PROTOCOL_VERSIONS`, which
- * `createMcpHandler` installs) the SDK 2.4 keeps internal: there is no public
+ * `createMcpHandler` installs) the SDK (2.4 and 2.5) keeps internal: there is no public
  * export to read it from. It is therefore named here once, and
  * test/http-server.test.mjs checks it against what the running endpoint's
  * `server/discover` actually returns, which is the value the spec tells

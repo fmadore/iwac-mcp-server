@@ -385,7 +385,7 @@ answered, other methods get `405` with `Allow`. Built in `src/serverCard.ts`.
   `resources/list` entry per skill, and hosts without the extension find the
   reference files there. The bundler loads the same record under `strict`, so
   missing, empty or invalid skill sources fail the build. `attach()` is
-  experimental, so the SDK is pinned to its minor (`~2.4.0`) and
+  experimental, so the SDK is pinned to its minor (`~2.5.0`) and
   `test/skills.test.mjs` covers the contract through `SkillsClient`. Rebuild
   after changing skill sources. Docker builds use
   the repository root as context so the same skill ships on both transports.
