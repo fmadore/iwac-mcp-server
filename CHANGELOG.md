@@ -6,6 +6,14 @@ full notes, which are also its GitHub Release body, live in
 Git history and on the [releases page](https://github.com/fmadore/iwac-mcp-server/releases).
 [docs/decisions.md](docs/decisions.md) records the decisions in force.
 
+## 6.7.0 (2026-12-08)
+
+MCP TypeScript SDK 2.5.0. The new `IWAC_OPENTELEMETRY` setting, off by
+default, records a span and a duration per request through an OpenTelemetry
+SDK you register. SDK diagnostics go to stderr, never stdout, and tool results
+are checked against their output schemas at build time. Tools and results are
+unchanged. [Notes](docs/releases/v6.7.0.md).
+
 ## 6.6.1 (2026-12-07)
 
 DuckDB 2.0.1, security fixes in indirect dependencies (`cross-spawn`,
