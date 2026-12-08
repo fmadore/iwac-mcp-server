@@ -173,7 +173,7 @@ export function registerStatsTools(server: Server): void {
       // Empty set when articles failed to load: the article-specific extras
       // below are skipped and the subset-count envelope still goes out.
       const schema = entries.find(([s]) => s === "articles")?.[2] ?? new Set<string>();
-      const payload: ChartPayload<"collection"> & Record<string, unknown> = {
+      const payload: z.output<typeof COLLECTION_STATS_OUTPUT> & ChartPayload<"collection"> & Record<string, unknown> = {
         view: VIEW.collection,
         collection_name: "Islam West Africa Collection (IWAC)",
         dataset_url: `https://huggingface.co/datasets/${config.datasetRepo}`,
@@ -517,7 +517,7 @@ export function registerStatsTools(server: Server): void {
         }
       }
 
-      const payload: ChartPayload<"temporal" | "lunar"> & Record<string, unknown> = {
+      const payload: z.output<typeof TEMPORAL_OUTPUT> & ChartPayload<"temporal" | "lunar"> & Record<string, unknown> = {
         // Which chart the MCP App should draw. Costs a handful of tokens and
         // is the app's only reliable dispatch signal; see tools/appUi.ts.
         view: granularity === "lunar_month" ? VIEW.lunar : VIEW.temporal,

@@ -156,18 +156,25 @@
   - `SUPPORTED_MODERN_PROTOCOL_VERSIONS` is still not exported, so
     `src/serverCard.ts` keeps naming 2026-07-28 itself.
 
-- [ ] **Follow-ups from SDK 2.5** (optional):
-  - Pass `logger` to `McpServer` in `createServer()`. Without one the SDK
-    sends debug diagnostics to `console.debug`, which Node writes to stdout,
-    the stdio JSON-RPC channel. 2.5.0 has no debug call sites, so this is
-    latent; routing `warn` to `console.error` with the `[iwac]` prefix (and
-    dropping or redirecting `debug`) removes the risk.
-  - Opt the tools that declare an `outputSchema` into typed results. Needs
-    `structuredResult()` / `viewResult()` to become generic, since they
-    return `Record<string, unknown>` today.
-  - OpenTelemetry (`openTelemetry: true`) only pays off with an OTel SDK and
-    exporter in the deployment; the JSON `/metrics` endpoint covers today's
-    needs.
+- [x] **Follow-ups from SDK 2.5**, done 2026-12-08:
+  - `logger` (`src/sdkLogger.ts`) on every `McpServer` and on
+    `createMcpHandler`: SDK warnings go to stderr as `[iwac] sdk:` and debug
+    diagnostics are dropped, since the SDK's default `console.debug` writes to
+    stdout, the stdio channel. `test/sdk-logger.test.ts`.
+  - Typed tool results: the narrowed `Server.registerTool` (shared/results.ts)
+    takes only `ToolCallback<typeof inputSchema, typeof outputSchema>`, so every
+    tool with an `outputSchema` is checked at compile time. `structuredResult`,
+    `viewResult`, `chartResult`, `chartViewResult` and research's `pagedCells`
+    are generic over the payload (BIGINT compacted to number in the type), and
+    payloads built field by field are typed by their own schema
+    (`z.output<typeof X_OUTPUT> & ChartPayload<...>`). `Coverage` and
+    `ModelBlock` became type aliases so they satisfy `z.looseObject({})`.
+    Negative cases in `test/view-contract.test.ts`.
+  - `IWAC_OPENTELEMETRY` sets `openTelemetry` on every server. The operator
+    registers an OpenTelemetry SDK (`node --import`); `test/telemetry.test.mjs`
+    preloads a recording provider into the built server and checks the
+    `tools/call` span and duration, and that nothing is recorded without the
+    variable.
 
 - [ ] **Code-sign the `.mcpb`** with a trusted code-signing cert
   (DigiCert / SSL.com, ~$100/yr) so Claude Desktop stops showing the generic

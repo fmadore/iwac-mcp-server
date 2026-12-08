@@ -108,7 +108,7 @@ export function registerLexicalTools(server: Server): void {
         const total = Number(rawTotal ?? 0);
         const excluded = Number(rawExcluded ?? 0);
 
-        const payload: ChartPayload<"lexical"> & Record<string, unknown> = {
+        const payload: z.output<typeof LEXICAL_OUTPUT> & ChartPayload<"lexical"> & Record<string, unknown> = {
           view: VIEW.lexical,
           group_by: groupBy,
           filters: echo,

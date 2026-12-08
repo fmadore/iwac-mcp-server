@@ -183,6 +183,10 @@ export const config = {
   // otherwise serves the data it started with until it is restarted.
   refreshIntervalMs: parseRefreshHours(envString("IWAC_REFRESH_HOURS")) * 3_600_000,
   semanticSearchEnabled: parseBool(envString("IWAC_SEMANTIC_SEARCH_ENABLED"), true),
+  // Record MCP spans and duration metrics through the global OpenTelemetry API
+  // (SDK 2.5's `openTelemetry` option). A no-op until the operator registers an
+  // OpenTelemetry SDK in the process, e.g. with `node --import`.
+  openTelemetry: parseBool(envString("IWAC_OPENTELEMETRY"), false),
   // Which tools to register: full (default), core, analysis or search
   // (src/toolProfiles.ts). Fixed for the process; restart to change.
   toolProfile: resolveToolProfile(envString("IWAC_TOOL_PROFILE")),

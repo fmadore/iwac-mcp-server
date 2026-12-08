@@ -85,8 +85,8 @@ const present = (col: string | undefined) =>
  * the largest `chartCap` cells through the widget-only channel, so it draws
  * the same picture whatever page the model asked for.
  */
-function pagedCells<R>(
-  payload: Record<string, unknown>,
+function pagedCells<P extends { view: z.output<typeof output>["view"] }, R>(
+  payload: P,
   cells: R[],
   chartCap: number,
   { offset, limit }: { offset: number; limit: number },
@@ -194,7 +194,7 @@ export function registerResearchTools(server: Server): void {
         const uri = exportUri(mode, subset, selection);
         const file = exportFile(mode, subset, "all");
         const result = structuredResult({
-          ...base, view: "records", mode, rows: [], export: { ...file, uri, items: total },
+          ...base, view: "records" as const, mode, rows: [], export: { ...file, uri, items: total },
           note: "The linked file holds the whole selection, read when the resource is opened; its manifest records the snapshot it was read from.",
         });
         return {

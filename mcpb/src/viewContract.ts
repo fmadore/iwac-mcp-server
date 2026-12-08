@@ -96,11 +96,14 @@ export interface BasePayload extends ChartPayloadBase {
   [key: string]: unknown;
 }
 
-export interface Coverage {
+// A type alias, not an interface: tool payloads typed by an `outputSchema`
+// hold it where the schema says `z.looseObject({})`, an index-signature
+// type, which TypeScript lets an alias satisfy but not an interface.
+export type Coverage = {
   with_fulltext?: number;
   total?: number;
   percent?: number;
-}
+};
 
 export interface CollectionPayload extends ChartPayloadBase {
   collection_name?: string;
@@ -277,7 +280,10 @@ export interface MedianRank {
   caveat?: string;
 }
 
-export interface ModelBlock {
+// A type alias, not an interface: tool payloads typed by an `outputSchema`
+// hold it where the schema says `z.looseObject({})`, an index-signature
+// type, which TypeScript lets an alias satisfy but not an interface.
+export type ModelBlock = {
   polarity_distribution?: Record<string, number>;
   centrality_distribution?: Record<string, number>;
   /** Consensus only: subjectivity arrives as a float median, never as labels. */
@@ -291,7 +297,7 @@ export interface ModelBlock {
   coverage?: Record<string, number>;
   model_caveat?: string;
   subjectivity?: Subjectivity;
-}
+};
 
 export interface SentimentPayload extends ChartPayloadBase, ModelBlock {
   model?: string;

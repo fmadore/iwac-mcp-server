@@ -1,7 +1,9 @@
 import { deepEqual, equal } from "node:assert/strict";
 import { test } from "node:test";
 import { isViewName, VIEW_DATA_META_KEY } from "../src/viewContract.js";
+import { z } from "zod";
 import { chartResult, chartViewResult } from "../src/tools/shared/chartResults.js";
+import { errorResult, type Server, structuredResult } from "../src/tools/_shared.js";
 import { pending } from "../src/app/shell.js";
 import { renderView, VIEWS, type ViewRegistry } from "../src/app/views/index.js";
 import { coverageView } from "../src/app/views/research.js";
@@ -54,6 +56,26 @@ function invalidPayloads() {
   chartViewResult({ view: "semanticMap" }, { series_by_topic: {} });
 }
 void invalidPayloads;
+
+// Checked by tsc, never executed: `Server.registerTool` holds every tool's
+// successful result to its declared outputSchema (SDK 2.5's opt-in check, made
+// the only form here), so a payload that drifts from the schema fails to
+// compile instead of failing the SDK's runtime output validation on a call.
+function typedToolResults(server: Server) {
+  const inputSchema = z.object({});
+  const outputSchema = z.object({ view: z.string(), total: z.number(), note: z.string().optional() });
+  // A matching payload compiles; a DuckDB BIGINT count is compacted to a number.
+  server.registerTool("ok", { inputSchema, outputSchema }, async () => structuredResult({ view: "x", total: 1n }));
+  // Error results are exempt from the schema.
+  server.registerTool("error", { inputSchema, outputSchema }, async () => errorResult({ error: "no" }));
+  // @ts-expect-error A count the schema declares as a number cannot be a string.
+  server.registerTool("wrong", { inputSchema, outputSchema }, async () => structuredResult({ view: "x", total: "1" }));
+  // @ts-expect-error A required field cannot be missing.
+  server.registerTool("missing", { inputSchema, outputSchema }, async () => structuredResult({ view: "x" }));
+  // @ts-expect-error A payload typed as a bare record says nothing about the schema.
+  server.registerTool("untyped", { inputSchema, outputSchema }, async () => structuredResult({} as Record<string, unknown>));
+}
+void typedToolResults;
 
 // Checked by tsc, never executed: a renderer wired to another tag's payload
 // fails to compile instead of drawing an empty chart.

@@ -307,7 +307,7 @@ export function registerSentimentTools(server: Server): void {
           labelDistributions(labelCols, whereSql, params),
         ]);
         const total = Number(totalRaw ?? 0);
-        const payload: ChartPayload<"sentiment"> & Record<string, unknown> = {
+        const payload: z.output<typeof SENTIMENT_DISTRIBUTION_OUTPUT> & ChartPayload<"sentiment"> & Record<string, unknown> = {
           view: VIEW.sentiment,
           model: requested,
           total_articles: total,

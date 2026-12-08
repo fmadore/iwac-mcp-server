@@ -188,10 +188,25 @@ Environment variables (all transports unless noted):
 | `IWAC_ALLOW_PRIVATE_HTTP` | `false` | HTTP mode only: permit serving the private mirror; without it, HTTP mode refuses to start in private mode |
 | `IWAC_DUCKDB_MEMORY_LIMIT` | DuckDB default (80% of RAM) | Cap on DuckDB's memory, such as `1GB` or `512MiB`; anything else is ignored with a warning. Queries past it spill to `<IWAC_CACHE_DIR>/duckdb-tmp`. Set it in a memory-capped container, where DuckDB sees the host's RAM |
 | `IWAC_DUCKDB_THREADS` | DuckDB default (one per core) | DuckDB worker threads (a positive integer). Set it in a CPU-capped container, where DuckDB sees the host's cores |
+| `IWAC_OPENTELEMETRY` | `false` | Record an MCP span and a duration metric per request through OpenTelemetry. Does nothing until an OpenTelemetry SDK is registered in the process (see below) |
 
 DuckDB runs sandboxed: external access is off, so it reads files only under
 `IWAC_CACHE_DIR` (its spill directory included), never installs or autoloads
 extensions, and its configuration is locked before the first query.
+
+**OpenTelemetry.** With `IWAC_OPENTELEMETRY=true` the MCP SDK records one
+server span per request (`tools/call <tool>`, with `mcp.method.name`,
+`gen_ai.tool.name` and an error status on failures) and the
+`mcp.server.operation.duration` histogram, in seconds. Neither the server nor
+the image ships an OpenTelemetry SDK or exporter: register your own before the
+server starts, for example with `NODE_OPTIONS=--import=/otel/register.mjs`,
+where that file starts a `NodeSDK` with the exporter your collector expects.
+The bundle carries its own copy of `@opentelemetry/api`, which picks up a
+provider registered that way (`test/telemetry.test.mjs` checks this against the
+built server). Without the variable, nothing is recorded even when an SDK is
+registered. Separately, the SDK's own diagnostics (such as tool-name warnings)
+go to stderr with the `[iwac] sdk:` prefix and never to stdout, which under
+stdio is the protocol channel (`src/sdkLogger.ts`).
 
 **Browser clients (CORS).** For `/mcp`, a request whose `Origin` is allowed
 (listed, loopback, or any under `*`) is answered with

@@ -94,7 +94,7 @@ export function registerTopicsTools(server: Server): void {
         // model hash would only cost tokens.
         const severalModels = new Set(rows.map((r) => r.topic_model ?? null)).size > 1;
 
-        const payload: ChartModelPayload<"topics"> & Record<string, unknown> = {
+        const payload: z.output<typeof TOPIC_OUTPUT> & ChartModelPayload<"topics"> & Record<string, unknown> = {
           view: VIEW.topics,
           subset,
           filters: { ...echo, min_prob: args.min_prob ?? null },

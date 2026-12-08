@@ -60,6 +60,7 @@ import {
   type ServedServerCard,
   serverCardFromEnv,
 } from "./serverCard.js";
+import { SDK_LOGGER } from "./sdkLogger.js";
 import { connectorUrlFor, withConnectorUrl } from "./uiDomain.js";
 
 /** Methods a browser may use on /mcp. POST carries every MCP message, and GET
@@ -237,6 +238,7 @@ export function startHttpServer(createServer: () => McpServer): void {
     responseMode: "json",
     maxRequestBodySize: MAX_BODY_BYTES,
     onerror: (err) => console.error("[iwac] mcp handler error:", err),
+    logger: SDK_LOGGER,
   });
   const nodeHandler = toNodeHandler(mcpHandler, {
     maxRequestBodySize: MAX_BODY_BYTES,

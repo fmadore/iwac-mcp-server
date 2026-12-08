@@ -8,6 +8,7 @@ import { startHttpServer } from "./http.js";
 import { stopSharedWork } from "./request.js";
 import { guardedShutdown } from "./shutdown.js";
 import { config } from "./config.js";
+import { SDK_LOGGER } from "./sdkLogger.js";
 import { FULLTEXT_INSTRUCTIONS } from "./coverage.js";
 import { buildInstructions } from "./instructions.js";
 
@@ -71,6 +72,12 @@ export function createServer(): McpServer {
       instructions: RESOLVED_INSTRUCTIONS,
       cacheHints: CACHE_HINTS,
       maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS,
+      // SDK diagnostics to stderr, never stdout (see src/sdkLogger.ts).
+      logger: SDK_LOGGER,
+      // MCP spans and duration metrics, off unless IWAC_OPENTELEMETRY is set.
+      // They are recorded only once the operator registers an OpenTelemetry
+      // SDK in this process (README, "OpenTelemetry").
+      openTelemetry: config.openTelemetry,
       capabilities: {
         // McpServer defaults every list to `listChanged: true`, but these lists
         // are fixed at build time (see CACHE_HINTS) and never change on a live

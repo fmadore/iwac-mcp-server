@@ -1,6 +1,13 @@
 import { VIEW_DATA_META_KEY } from "../../viewContract.js";
 
 type McpServer = import("@modelcontextprotocol/server").McpServer;
+type RegisteredTool = import("@modelcontextprotocol/server").RegisteredTool;
+type StandardSchemaWithJSON = import("@modelcontextprotocol/server").StandardSchemaWithJSON;
+type ToolCallback<
+  I extends StandardSchemaWithJSON | undefined,
+  O extends StandardSchemaWithJSON | undefined,
+> = import("@modelcontextprotocol/server").ToolCallback<I, O>;
+type ToolConfig = Parameters<McpServer["registerTool"]>[1];
 
 /**
  * The registration surface tool, resource and prompt modules are handed.
@@ -9,7 +16,20 @@ type McpServer = import("@modelcontextprotocol/server").McpServer;
  * a module reaching for any other member would escape the replay. Typing it
  * this narrowly makes that a compile error rather than a startup crash.
  */
-export type Server = Pick<McpServer, "registerTool" | "registerResource" | "registerPrompt">;
+export type Server = Pick<McpServer, "registerResource" | "registerPrompt"> & {
+  /**
+   * `McpServer.registerTool`, narrowed so the callback is checked against the
+   * tool's `outputSchema`. The SDK makes that check opt-in (its overload
+   * accepts an unchecked callback too); here it is the only form, so a tool
+   * whose successful result drifts from its declared schema fails to compile
+   * instead of failing the SDK's runtime validation on a live call.
+   */
+  registerTool<I extends StandardSchemaWithJSON | undefined = undefined, O extends StandardSchemaWithJSON | undefined = undefined>(
+    name: string,
+    config: Omit<ToolConfig, "inputSchema" | "outputSchema"> & { inputSchema?: I; outputSchema?: O },
+    cb: ToolCallback<I, O>,
+  ): RegisteredTool;
+};
 
 // -----------------------------------------------------------------------------
 // Tool result / annotation helpers
@@ -62,6 +82,23 @@ function sanitizeString(s: string): string {
 }
 
 /**
+ * The type of `compactValue(value)`, as far as types can follow it, so a
+ * tool's `structuredContent` can be checked against its `outputSchema`: a
+ * BIGINT (DuckDB counts) becomes a number. Which values are dropped (null,
+ * empty strings) depends on the data, not the type, so that part stays a
+ * runtime matter for the SDK's own output validation.
+ */
+export type Compacted<T> = T extends bigint
+  ? number
+  : T extends string | number | boolean | null | undefined
+    ? T
+    : T extends readonly (infer U)[]
+      ? Compacted<U>[]
+      : T extends object
+        ? { [K in keyof T]: Compacted<T[K]> }
+        : T;
+
+/**
  * Drop null/undefined and empty-string values recursively, and scrub stray
  * control/private-use characters from every string. The parquet encodes missing
  * values as "" rather than NULL, so result rows would otherwise carry dozens of
@@ -103,11 +140,11 @@ export function textResult(payload: unknown): { content: { type: "text"; text: s
  * doubles the wire payload — acceptable for small structured envelopes
  * (search/fetch, stats), waste for 25k-char OCR responses.
  */
-export function structuredResult(payload: unknown, options?: { preserveNulls?: boolean }): {
+export function structuredResult<T extends object>(payload: T, options?: { preserveNulls?: boolean }): {
   content: { type: "text"; text: string }[];
-  structuredContent: Record<string, unknown>;
+  structuredContent: Compacted<T>;
 } {
-  const compacted = compactValue(payload, options?.preserveNulls) as Record<string, unknown>;
+  const compacted = compactValue(payload, options?.preserveNulls) as Compacted<T>;
   return {
     content: [{ type: "text" as const, text: JSON.stringify(compacted, bigintReplacer) }],
     structuredContent: compacted,
@@ -131,15 +168,15 @@ export function structuredResult(payload: unknown, options?: { preserveNulls?: b
  * answer would be a silent regression for them, not an optimisation. See
  * src/viewContract.ts.
  */
-export function viewResult(
-  payload: unknown,
+export function viewResult<T extends object>(
+  payload: T,
   viewData: Record<string, unknown>,
 ): {
   content: { type: "text"; text: string }[];
-  structuredContent: Record<string, unknown>;
+  structuredContent: Compacted<T>;
   _meta: Record<string, unknown>;
 } {
-  const compacted = compactValue(payload) as Record<string, unknown>;
+  const compacted = compactValue(payload) as Compacted<T>;
   return {
     content: [{ type: "text" as const, text: JSON.stringify(compacted, bigintReplacer) }],
     structuredContent: compacted,

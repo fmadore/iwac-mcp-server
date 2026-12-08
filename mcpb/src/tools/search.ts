@@ -508,7 +508,7 @@ export function registerSearchTools(server: Server): void {
         metadata[k] = v;
       }
 
-      const result: Record<string, unknown> = { id: rawId, title, text, url, category: subset, metadata };
+      const result: z.output<typeof FETCH_OUTPUT> = { id: rawId, title, text, url, category: subset, metadata };
       // Say WHICH text arrived. A catalogue blurb and a transcription of what was
       // actually said support very different claims, and the two are
       // indistinguishable once both are just `text`.

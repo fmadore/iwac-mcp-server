@@ -106,7 +106,7 @@ export function registerDistributionsTools(server: Server): void {
           (await queryScalarSingle<number | bigint>(`SELECT COUNT(*) FROM (${exploded})`, params)) ?? 0,
         );
 
-        const payload: ChartPayload<"field"> & Record<string, unknown> = {
+        const payload: z.output<typeof FIELD_OUTPUT> & ChartPayload<"field"> & Record<string, unknown> = {
           view: VIEW.field,
           subset,
           field,
