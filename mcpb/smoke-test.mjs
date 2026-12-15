@@ -335,8 +335,20 @@ if (refId) {
   fail("search_references returned no id to drill into");
 }
 // Niger must not match Nigeria-only references (pipe-aware exact country match).
-await call("search_references", { country: "Nigeria", limit: 1 }, {
-  check: (p) => (p.total_matches > 0 && p.total_matches < 100 ? null : `Nigeria count looks wrong: ${p.total_matches}`),
+// Checks the property itself rather than a count ceiling, which went stale when
+// the references subset grew (32 Nigeria rows in October, 136 in December).
+await call("search_references", { country: "Nigeria", limit: 100 }, {
+  check: (p) => {
+    if (!(p.total_matches > 0)) return `no Nigeria references: ${p.total_matches}`;
+    const stray = p.results.filter((r) => !String(r.country ?? "").split("|").includes("Nigeria"));
+    return stray.length ? `country=Nigeria returned ${stray.length} rows not tagged Nigeria, e.g. ${stray[0].id}: ${stray[0].country}` : null;
+  },
+});
+await call("search_references", { country: "Niger", limit: 100 }, {
+  check: (p) => {
+    const stray = p.results.filter((r) => !String(r.country ?? "").split("|").includes("Niger"));
+    return stray.length ? `country=Niger matched ${stray.length} rows not tagged Niger, e.g. ${stray[0].id}: ${stray[0].country}` : null;
+  },
 });
 await call("search_references", { subject: "state", limit: 1 }, {
   check: (p) => (p.total_matches > 0 && p.total_matches < 30 ? null : `pipe-aware reference subject filter looks wrong: ${p.total_matches}`),

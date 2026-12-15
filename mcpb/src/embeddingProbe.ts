@@ -3,7 +3,7 @@
 export const CORPUS_PROBE = {
   "query": "pèlerinage à La Mecque",
   "vector": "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",
-  "anchors_dataset_revision": "d834ab71f79d1a208b196038a82191345fa54cc1",
+  "anchors_dataset_revision": "59241d0d1dcc6561e5ab9e4c5b63031702a3440c",
   "anchors": [
     {
       "subset": "articles",
@@ -13,12 +13,12 @@ export const CORPUS_PROBE = {
     {
       "subset": "articles",
       "id": "2232",
-      "cosine": 0.607107
+      "cosine": 0.621389
     },
     {
       "subset": "articles",
       "id": "2233",
-      "cosine": 0.634833
+      "cosine": 0.642023
     },
     {
       "subset": "documents",
@@ -28,7 +28,7 @@ export const CORPUS_PROBE = {
     {
       "subset": "documents",
       "id": "11375",
-      "cosine": 0.634189
+      "cosine": 0.63618
     },
     {
       "subset": "documents",
@@ -38,17 +38,17 @@ export const CORPUS_PROBE = {
     {
       "subset": "publications",
       "id": "10224",
-      "cosine": 0.676463
+      "cosine": 0.68681
     },
     {
       "subset": "publications",
       "id": "10225",
-      "cosine": 0.673019
+      "cosine": 0.689914
     },
     {
       "subset": "publications",
       "id": "10226",
-      "cosine": 0.675436
+      "cosine": 0.682048
     },
     {
       "subset": "references",

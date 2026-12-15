@@ -6,6 +6,12 @@ full notes, which are also its GitHub Release body, live in
 Git history and on the [releases page](https://github.com/fmadore/iwac-mcp-server/releases).
 [docs/decisions.md](docs/decisions.md) records the decisions in force.
 
+## 6.7.1 (2026-12-15)
+
+Semantic search on articles and publications works again with the dataset's
+December re-embedding, which the corpus check had refused since 11 December.
+Tools and results are unchanged. [Notes](docs/releases/v6.7.1.md).
+
 ## 6.7.0 (2026-12-08)
 
 MCP TypeScript SDK 2.5.0. The new `IWAC_OPENTELEMETRY` setting, off by
