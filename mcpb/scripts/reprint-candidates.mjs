@@ -34,6 +34,14 @@ if (
 )
   throw new Error("Invalid threshold or work limit");
 if (!/^[a-z]+$/.test(values.subset)) throw new Error("Invalid subset");
+/** The server's canonical page rule (src/tools/shared/urls.ts), restated for this standalone script. */
+const canonicalUrl = (id, stored) => {
+  const iwac = String(stored ?? "")
+    .split("|")
+    .map((part) => part.trim())
+    .find((part) => /^iwac-(article|issue|video|document|image|reference|index)-[0-9]{7}$/.test(part));
+  return `https://islam.zmo.de/afrique_ouest/item/${iwac ?? id}`;
+};
 const quote = (name) => `"${name.replaceAll('"', '""')}"`,
   db = await DuckDBInstance.create(":memory:"),
   conn = await db.connect();
@@ -45,9 +53,15 @@ try {
     throw new Error(
       `Input has ${count} items, above --max-items ${maxItems}. Supply a scoped shard or explicitly budget more work.`,
     );
+  const columns = new Set(
+    (await conn.runAndReadAll("SELECT column_name FROM (DESCRIBE SELECT * FROM read_parquet(?))", [values.input]))
+      .getRowsJS()
+      .map((row) => String(row[0])),
+  );
+  const identifier = columns.has("identifier") ? "CAST(identifier AS VARCHAR)" : "NULL";
   const records = (
     await conn.runAndReadAll(
-      `SELECT CAST("o:id" AS VARCHAR) AS id,title,pub_date,newspaper,${quote(values.column)} AS vector FROM read_parquet(?) ORDER BY "o:id"`,
+      `SELECT CAST("o:id" AS VARCHAR) AS id,${identifier} AS identifier,title,pub_date,newspaper,${quote(values.column)} AS vector FROM read_parquet(?) ORDER BY "o:id"`,
       [values.input],
     )
   ).getRowObjectsJS();
@@ -97,7 +111,7 @@ try {
         title: r.title,
         date: r.pub_date,
         newspaper: r.newspaper,
-        url: `https://islam.zmo.de/s/afrique_ouest/item/${r.id}`,
+        url: canonicalUrl(r.id, r.identifier),
       });
   }
   const result = {

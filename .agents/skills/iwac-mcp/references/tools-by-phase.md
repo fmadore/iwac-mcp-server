@@ -13,7 +13,7 @@ Cross-subset search for skill-less clients and quick discovery.
 
 ### fetch
 Fetch one item returned by `search`.
-- `id` (required): namespaced id from `search`, e.g. `articles:28576`
+- `id` (required): namespaced id from `search`, e.g. `articles:28576`; an IWAC identifier (`iwac-article-0005920`) or an islam.zmo.de item URL, old (`/s/afrique_ouest/item/28576`) or current (`/afrique_ouest/item/iwac-article-0005920`), resolves to the same item. The returned `id` is always the namespaced one.
 - Returns `id`, `title`, `text`, `url`, `category`, and `metadata`. Text past 25k chars is cut; when that happens, `text_truncated` is set and `recommended_tool` names the subset's full-text tool, which takes a `keyword` for excerpts or `offset` to read the rest (`metadata.truncation_message` gives the exact offset).
 
 ### explore_corpus

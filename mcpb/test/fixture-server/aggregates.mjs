@@ -197,6 +197,28 @@ export async function aggregateChecks({ call, fail }) {
   });
 
   // --- id shapes: `search`/`fetch` speak `<subset>:<o:id>`, so this must too ----
+  // …and every other form fetch takes: an identifier names its own subset, and
+  // an item URL, old or new, the item.
+  for (const [id, source] of [
+    ["iwac-article-0000102", "102"],
+    ["https://islam.zmo.de/westafrica/item/iwac-article-0000102", "102"],
+    ["https://islam.zmo.de/s/afrique_ouest/item/102", "102"],
+    ["iwac-document-0000501", "501"],
+  ]) {
+    await call("get_similar_items", { id, limit: 2 }, {
+      structured: true,
+      check: (p) => {
+        if (p.source?.id !== source) return `${id} should resolve to ${source}, got ${p.source?.id}`;
+        if (!p.source.url?.startsWith("https://islam.zmo.de/afrique_ouest/item/iwac-")) return `source url should be the new form: ${p.source.url}`;
+        if (!p.neighbours.every((n) => n.url?.startsWith("https://islam.zmo.de/afrique_ouest/item/"))) return "neighbour urls must be the new form";
+        return null;
+      },
+    });
+  }
+  await call("get_similar_items", { id: "iwac-document-0000501", subset: "articles" }, {
+    expectError: true,
+    checkBody: (b) => (b.includes("names subset") ? null : `an identifier of another subset must conflict: ${b.slice(0, 160)}`),
+  });
   await call("get_similar_items", { id: "articles:101", limit: 3 }, {
     structured: true,
     check: (p) => {

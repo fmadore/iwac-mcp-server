@@ -14,7 +14,8 @@ import {
   countryParam,
   errorResult,
   extractMatchingTocEntries,
-  itemUrl,
+  canonicalUrl,
+  canonicalUrlSql,
   keywordExcerpts,
   noteIgnoredOffset,
   pagedBody,
@@ -180,7 +181,7 @@ export function registerPublicationTools(server: Server): void {
       const cols = selectList(schema, [
         ['"o:id"', "id", ["o:id"]],
         "title",
-        ["iwac_url", "url", ["iwac_url"]],
+        [canonicalUrlSql(schema), "url", ["o:id"]],
         "tableOfContents",
         ['"OCR"', "fulltext", ["OCR"]],
       ]);
@@ -188,11 +189,11 @@ export function registerPublicationTools(server: Server): void {
       if (!row) return errorResult({ error: `Publication ${args.publication_id} not found` });
 
       // D3: every result carries its canonical url, so a quoted issue is citable.
-      const storedUrl = typeof row.url === "string" ? row.url.trim() : "";
+      const derivedUrl = typeof row.url === "string" ? row.url.trim() : "";
       const result: Record<string, unknown> = {
         id: args.publication_id,
         title: row.title ?? "",
-        url: storedUrl || itemUrl(String(args.publication_id)),
+        url: derivedUrl || canonicalUrl(String(args.publication_id)),
       };
       // Once per issue: a reader following next_offset through a 45-part issue
       // already has the contents from the first part.

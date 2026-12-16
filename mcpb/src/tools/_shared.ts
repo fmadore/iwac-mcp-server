@@ -9,5 +9,6 @@ export * from "./shared/calendar.js";
 export * from "./shared/pagination.js";
 export * from "./shared/filters.js";
 export * from "./shared/fields.js";
+export * from "./shared/urls.js";
 export * from "./shared/text.js";
 export * from "./shared/detail.js";

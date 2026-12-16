@@ -3,7 +3,7 @@
 *Last updated: 7 December 2026*
 
 This policy covers the **IWAC MCP server**, the read-only research interface to
-the [Islam West Africa Collection (IWAC)](https://islam.zmo.de/s/westafrica/)
+the [Islam West Africa Collection (IWAC)](https://islam.zmo.de/westafrica/)
 that AI assistants such as Claude and ChatGPT connect to. It covers all three
 ways of using it:
 

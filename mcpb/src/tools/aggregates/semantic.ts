@@ -15,7 +15,11 @@ import {
   COUNTRIES,
   DEFAULT_SENTIMENT_MODEL,
   errorResult,
-  itemUrl,
+  canonicalUrl,
+  canonicalUrlSql,
+  type ItemRef,
+  parseItemRef,
+  resolveIdentifier,
   TITLE_COL,
   toolMeta,
   validateEnum,
@@ -315,7 +319,7 @@ export function registerSemanticTools(server: Server): void {
       inputSchema: z.strictObject({
         id: z
           .string()
-          .describe("Item id — either a bare o:id ('3064') or the namespaced form search returns ('articles:3064')"),
+          .describe("Item id: a bare o:id ('3064'), a search id ('articles:3064'), an IWAC identifier or an item URL"),
         subset: z.string().optional().describe("articles (default) | documents | publications | references"),
         limit: z.number().int().optional().describe("Neighbours returned (default 12, max 50)"),
         min_score: z.number().min(-1).max(1).optional().describe("Minimum cosine similarity (-1 to 1)"),
@@ -329,10 +333,20 @@ export function registerSemanticTools(server: Server): void {
       // prefix also NAMES the subset, and o:ids are not unique across subsets,
       // so honour it instead of dropping it and looking the number up in the
       // wrong table.
+      //
+      // Any item reference `fetch` takes is accepted too (shared/urls.ts): an
+      // islam.zmo.de item URL, old or new form, or an IWAC identifier, whose
+      // kind names the subset as a prefix does.
       const rawId = String(args.id ?? "").trim();
-      const prefixed = /^([a-z_]+):(.+)$/i.exec(rawId);
-      const [, prefixSubset, prefixId] = prefixed ?? [];
-      const subsetFromId = prefixSubset?.toLowerCase();
+      // Any other bare token is still looked up as an o:id, as before, so an
+      // unknown one reads "no such item" rather than "malformed".
+      const ref: ItemRef | null = parseItemRef(rawId) ?? (/^[^\s:/]+$/.test(rawId) ? { kind: "id", id: rawId } : null);
+      if (!ref) {
+        return errorResult({
+          error: `Invalid id '${rawId}'. Pass an o:id, a search id ('articles:3064'), an IWAC identifier or an item URL.`,
+        });
+      }
+      const subsetFromId = ref.kind === "identifier" ? ref.subset : (ref.subset ?? ref.category);
 
       const askedV = validateEnum(args.subset, VECTOR_SUBSETS, "subset");
       if (askedV.err) return errorResult(askedV.err);
@@ -352,13 +366,20 @@ export function registerSemanticTools(server: Server): void {
           valid_values: [...VECTOR_SUBSETS],
         });
       }
-      const id = prefixId !== undefined ? prefixId.trim() : rawId;
+      let id = ref.kind === "id" ? ref.id.trim() : "";
+      if (ref.kind === "identifier") {
+        const resolved = await resolveIdentifier(ref.identifier, subset);
+        if (!resolved.ok) return errorResult({ error: resolved.error, ...(resolved.candidates ? { candidates: resolved.candidates } : {}) });
+        id = resolved.item.id;
+      }
       if (!id) return errorResult({ error: "id is required" });
       const limit = Math.max(1, Math.min(50, args.limit ?? 12));
 
       const titleCol = TITLE_COL[subset];
       const extra = ["newspaper", "pub_date", "country"].filter((c) => schema.has(c));
       const extraSel = extra.length ? `, ${extra.map((c) => q(c)).join(", ")}` : "";
+      // Every row's canonical page, derived like every other tool's (shared/urls.ts).
+      const urlSel = `, ${canonicalUrlSql(schema)} AS url`;
       // Absent from a revision that predates the column, so read it only where
       // the loaded view actually has it.
       const relatedCol = RELATED_SUBSETS.includes(subset) && schema.has(RELATED_COLUMN) ? RELATED_COLUMN : undefined;
@@ -372,7 +393,7 @@ export function registerSemanticTools(server: Server): void {
       // missing vector is a coverage limit of the public dataset.
       const source = await queryOne(
         `SELECT CAST("o:id" AS VARCHAR) AS id, ${q(titleCol)} AS title,
-                ${q(embeddingCol)} IS NOT NULL AS has_vector, ${q(embeddingCol)} AS source_vector${extraSel}${relatedSel}
+                ${q(embeddingCol)} IS NOT NULL AS has_vector, ${q(embeddingCol)} AS source_vector${extraSel}${urlSel}${relatedSel}
          FROM ${viewName(subset)} WHERE CAST("o:id" AS VARCHAR) = ?`,
         [id],
       );
@@ -395,7 +416,7 @@ export function registerSemanticTools(server: Server): void {
       let stored: Row[] = [];
       if (listed.length) {
         const meta = await query(
-          `SELECT CAST("o:id" AS VARCHAR) AS id, ${q(titleCol)} AS title${extraSel}
+          `SELECT CAST("o:id" AS VARCHAR) AS id, ${q(titleCol)} AS title${extraSel}${urlSel}
            FROM ${viewName(subset)} WHERE CAST("o:id" AS VARCHAR) IN (${listed.map(() => "?").join(", ")})`,
           listed.map((n) => n.id),
         );
@@ -435,7 +456,7 @@ export function registerSemanticTools(server: Server): void {
         stored.length < limit
           ? await query(
               `WITH src AS MATERIALIZED (
-                 SELECT CAST("o:id" AS VARCHAR) AS id, ${q(titleCol)} AS title${extraSel},
+                 SELECT CAST("o:id" AS VARCHAR) AS id, ${q(titleCol)} AS title${extraSel}${urlSel},
                         ${q(embeddingCol)} AS v
                  FROM ${viewName(subset)} WHERE ${q(embeddingCol)} IS NOT NULL
                    AND len(${q(embeddingCol)}) = (SELECT len(${q(embeddingCol)}) FROM ${viewName(subset)} WHERE CAST("o:id" AS VARCHAR) = ? LIMIT 1)
@@ -445,7 +466,7 @@ export function registerSemanticTools(server: Server): void {
                    AND list_sum(list_transform(${q(embeddingCol)}, lambda x: x::DOUBLE * x::DOUBLE)) > 0
                ),
                target AS MATERIALIZED (SELECT v FROM src WHERE id = ? LIMIT 1)
-               SELECT id, title${extraSel}, list_cosine_similarity(v, (SELECT v FROM target)) AS score
+               SELECT id, title${extraSel}, url, list_cosine_similarity(v, (SELECT v FROM target)) AS score
                FROM src WHERE id <> ?${notListed}
                ORDER BY score DESC, id LIMIT ${limit - stored.length}`,
               [id, id, id, ...listedIds],
@@ -460,7 +481,7 @@ export function registerSemanticTools(server: Server): void {
               id: String(r.id),
               title: clipTitle(r.title),
               score: reported(r),
-              url: itemUrl(String(r.id)),
+              url: typeof r.url === "string" && r.url ? r.url : canonicalUrl(String(r.id)),
             };
             for (const c of extra) if (r[c] != null && String(r[c]).trim() !== "") rec[c] = String(r[c]);
             return rec;
@@ -478,7 +499,7 @@ export function registerSemanticTools(server: Server): void {
         source: {
           id: String(source.id),
           title: clipTitle(source.title),
-          url: itemUrl(String(source.id)),
+          url: typeof source.url === "string" && source.url ? source.url : canonicalUrl(String(source.id)),
           ...Object.fromEntries(extra.map((c) => [c, source[c]])),
         },
         neighbours,

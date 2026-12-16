@@ -7,7 +7,8 @@ import type { ComparisonRow, ComparisonSelection } from "../viewContract.js";
 import { ensureView, q, query, queryScalarSingle, viewName } from "../db.js";
 import { aggregateFilters, filterInputs, withScope } from "./aggregates/shared.js";
 import { bodyColumn, embeddingColumn } from "./shared/research.js";
-import { colsFor, itemUrl, TITLE_COL } from "./shared/fields.js";
+import { colsFor, TITLE_COL } from "./shared/fields.js";
+import { canonicalUrl } from "./shared/urls.js";
 import { keywordTerms, sourceYears } from "./shared/filters.js";
 import { MAX_INPUT_STRING_CHARS, overlongString } from "./shared/limits.js";
 import { annotate, errorResult, type Server } from "./_shared.js";
@@ -72,7 +73,7 @@ async function exportRows(subset: Subset, schema: Set<string>, v: string, f: Ret
   for (const row of rows) {
     const id = String(row.id);
     row.id = `${subset}:${id}`;
-    row.url ||= itemUrl(id);
+    row.url ||= canonicalUrl(id);
   }
   return rows;
 }
@@ -238,7 +239,7 @@ export function registerResearchTools(server: Server): void {
         for (const r of rows) {
           const localId = String(r.id);
           r.id = `${subset}:${localId}`;
-          r.url ||= itemUrl(localId);
+          r.url ||= canonicalUrl(localId);
           if (mode === "concordance") {
             // The contexts follow the selection's own matching rule
             // (aggregateFilters): aliases are whole-phrase alternatives,

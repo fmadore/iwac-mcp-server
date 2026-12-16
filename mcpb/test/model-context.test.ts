@@ -106,7 +106,7 @@ test("pathological escaped base fields terminate with a bounded, explicitly trun
 
 test("a reader view and a semantic map report no truncation from their display-only chips", () => {
   const reader = buildModelContext(
-    { view: "reader", id: "articles:101", title: "Un article", url: "https://islam.zmo.de/s/afrique_ouest/item/101" },
+    { view: "reader", id: "articles:101", title: "Un article", url: "https://islam.zmo.de/afrique_ouest/item/iwac-article-0000101" },
     {},
     { ...view, chips: { id: "articles:101" } },
   ).structuredContent;

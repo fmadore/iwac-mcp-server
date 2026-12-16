@@ -15,6 +15,8 @@ import { ALL_SUBSETS, type Subset } from "../config.js";
 import { isDatasetAccessError } from "../hf.js";
 import { itemAt } from "../checked.js";
 import {
+  canonicalUrl,
+  canonicalUrlSql,
   capText,
   colsFor,
   continueMessage,
@@ -23,11 +25,14 @@ import {
   FAST_TEXT_COLS,
   foldedLike,
   HAS_HEAVY_TEXT,
-  itemUrl,
+  isIwacItemUrl,
   keywordTerms,
   limitWarning,
   MAX_KEYWORD_TERMS,
   pageText,
+  parseItemRef,
+  resolveBareId,
+  resolveIdentifier,
   resolveLimit,
   structuredResult,
   TEXT_COLS,
@@ -122,11 +127,10 @@ async function searchSubset(subset: Subset, queryStr: string, limit: number, col
     : schema.has("pub_date")
       ? `ORDER BY pub_date DESC NULLS LAST, "o:id"`
       : `ORDER BY "o:id"`;
-  // `iwac_url` is selected when present but never required: the id alone yields
-  // the canonical page (itemUrl), and a blank url costs the caller a citation.
-  const urlSel = schema.has("iwac_url") ? "iwac_url" : "NULL";
+  // The canonical page is derived from `identifier` and `o:id`, never read
+  // from `iwac_url` (see shared/urls.ts).
   const rows = await query(
-    `SELECT CAST("o:id" AS VARCHAR) AS id, ${q(titleCol)} AS title, ${urlSel} AS url ` +
+    `SELECT CAST("o:id" AS VARCHAR) AS id, ${q(titleCol)} AS title, ${canonicalUrlSql(schema)} AS url ` +
       `FROM ${viewName(subset)} WHERE ${where.join(" AND ")} ${orderBy} LIMIT ${limit}`,
     params,
   );
@@ -140,13 +144,67 @@ async function searchSubset(subset: Subset, queryStr: string, limit: number, col
 /**
  * A title and url that are never blank. ChatGPT only builds a citation when
  * `url` is a non-empty string, and the result compaction drops empty strings,
- * so an item with a blank `iwac_url` would come back uncitable for no good
- * reason: fall back to the derivable canonical page and a stable placeholder.
+ * so an untitled item gets a stable placeholder, and a row whose projection
+ * carried no url (no `o:id` column) the `o:id` page.
  */
 function citable(subset: Subset, localId: string, title: unknown, url: unknown): { title: string; url: string } {
   const t = typeof title === "string" ? title.trim() : String(title ?? "").trim();
   const u = typeof url === "string" ? url.trim() : "";
-  return { title: t || `Untitled ${subset} item ${localId}`, url: u || itemUrl(localId) };
+  return { title: t || `Untitled ${subset} item ${localId}`, url: u || canonicalUrl(localId) };
+}
+
+/**
+ * Resolve any accepted item reference (shared/urls.ts parseItemRef) to one
+ * subset and `o:id`. A bare number or numeric URL names no subset, so every
+ * subset is looked in.
+ */
+async function resolveRef(raw: string): Promise<{ ok: true; subset: Subset; id: string } | { ok: false; body: Record<string, unknown> }> {
+  const ref = parseItemRef(raw);
+  if (!ref) {
+    return {
+      ok: false,
+      body: {
+        error:
+          `Invalid id '${raw}'. Expected an id from search ('articles:28576'), an IWAC identifier ` +
+          "('iwac-article-0000123') or an islam.zmo.de item URL.",
+        valid_categories: ALL_SUBSETS,
+      },
+    };
+  }
+  if (ref.kind === "identifier") {
+    const r = await resolveIdentifier(ref.identifier, ref.subset);
+    return r.ok ? { ok: true, ...r.item } : { ok: false, body: { error: r.error, ...(r.candidates ? { candidates: r.candidates } : {}) } };
+  }
+  if (ref.category !== undefined) {
+    return { ok: false, body: { error: `Unknown category '${ref.category}'.`, valid_categories: ALL_SUBSETS } };
+  }
+  if (ref.subset) return { ok: true, subset: ref.subset, id: ref.id };
+  const r = await resolveBareId(ref.id);
+  return r.ok ? { ok: true, ...r.item } : { ok: false, body: { error: r.error, ...(r.candidates ? { candidates: r.candidates } : {}) } };
+}
+
+/**
+ * The one item a `search` query names, when the query is an item reference
+ * rather than a keyword: an islam.zmo.de item URL, an IWAC identifier, or a
+ * namespaced numeric id. A bare number stays a keyword ("1995"). Null when the
+ * query is not a reference.
+ */
+async function directReference(
+  queryStr: string,
+): Promise<{ ok: true; hit: Hit } | { ok: false; body: Record<string, unknown> } | null> {
+  const ref = parseItemRef(queryStr);
+  if (!ref) return null;
+  const isRef =
+    ref.kind === "identifier" || isIwacItemUrl(queryStr) || (ref.subset !== undefined && /^\d+$/.test(ref.id));
+  if (!isRef) return null;
+  const resolved = await resolveRef(queryStr);
+  if (!resolved.ok) return resolved;
+  const { subset, id } = resolved;
+  const schema = await ensureView(subset);
+  const title = schema.has(TITLE_COL[subset]) ? q(TITLE_COL[subset]) : "NULL";
+  const row = await getById(subset, `${title} AS title, ${canonicalUrlSql(schema)} AS url`, id);
+  if (!row) return { ok: false, body: { error: `No ${subset} item with id '${id}'.`, valid_categories: ALL_SUBSETS } };
+  return { ok: true, hit: { id: `${subset}:${id}`, ...citable(subset, id, row.title, row.url), category: subset } };
 }
 
 /** Round-robin interleave so every subset is represented, not just the largest.
@@ -164,11 +222,6 @@ export function interleave(lists: Hit[][], limit: number): Hit[] {
     }
   }
   return out;
-}
-
-/** Type guard justifying the string → Subset narrowing in `fetch`. */
-function isSubset(s: string): s is Subset {
-  return (ALL_SUBSETS as string[]).includes(s);
 }
 
 /**
@@ -321,6 +374,21 @@ export function registerSearchTools(server: Server): void {
     async ({ query: queryStr, limit }) => {
       const cap = resolveLimit(limit, 20, 50);
 
+      // A pasted item reference (an islam.zmo.de item URL, old or new form, an
+      // IWAC identifier, or a search id) names one item: answer with it rather
+      // than substring-matching a URL against titles, which finds nothing.
+      const direct = await directReference(queryStr);
+      if (direct) {
+        if (!direct.ok) return errorResult(direct.body);
+        return structuredResult({
+          results: [direct.hit],
+          count: 1,
+          limit: cap.value,
+          ranking: "The query is an item reference (URL, identifier or id), so it returns that item alone.",
+          deep_scan: false,
+        });
+      }
+
       // A query that tokenizes to nothing was never run. Returning {count: 0}
       // for it would be indistinguishable from a genuine absence — the exact
       // confusion validateEnum exists to prevent — so refuse it as a
@@ -449,30 +517,22 @@ export function registerSearchTools(server: Server): void {
       ...toolMeta("Fetch IWAC item"),
       description:
         "Retrieve the full text and metadata of one IWAC item by an id returned from `search` (format " +
-        "'<category>:<number>', e.g. 'articles:28576'). Returns {id, title, text, url, metadata}: `text` is the " +
+        "'<category>:<number>', e.g. 'articles:28576'), an IWAC identifier or an item URL. " +
+        "Returns {id, title, text, url, metadata}: `text` is the " +
         "item's OCR / abstract / transcription / description, `url` is the canonical islam.zmo.de link to cite, " +
         "and `metadata` holds the remaining fields (author, date, country, newspaper, AI sentiment, …). " +
         "Categories: articles, publications, references, documents, index, audiovisual, images.",
       inputSchema: z.strictObject({
-        id: z.string().describe("Item id from search, e.g. 'articles:28576' or 'references:11045'"),
+        id: z
+          .string()
+          .describe("Item id from search ('articles:28576'), identifier ('iwac-article-0000123') or item URL"),
       }),
       outputSchema: FETCH_OUTPUT,
     },
     async ({ id: rawId }) => {
-      const m = /^([a-z_]+):(.+)$/i.exec(rawId.trim());
-      if (!m) {
-        return errorResult({
-          error: `Invalid id '${rawId}'. Expected '<category>:<number>' from search, e.g. 'articles:28576'.`,
-          valid_categories: ALL_SUBSETS,
-        });
-      }
-      // Both groups are mandatory, so the defaults never apply.
-      const [, category = "", rest = ""] = m;
-      const subset = category.toLowerCase();
-      const localId = rest.trim();
-      if (!isSubset(subset)) {
-        return errorResult({ error: `Unknown category '${subset}'.`, valid_categories: ALL_SUBSETS });
-      }
+      const resolved = await resolveRef(rawId);
+      if (!resolved.ok) return errorResult(resolved.body);
+      const { subset, id: localId } = resolved;
 
       const schema = await ensureView(subset);
       const row = await getById(subset, colsFor(subset, schema, "fetch"), localId);
@@ -508,7 +568,9 @@ export function registerSearchTools(server: Server): void {
         metadata[k] = v;
       }
 
-      const result: z.output<typeof FETCH_OUTPUT> = { id: rawId, title, text, url, category: subset, metadata };
+      // The namespaced id, whatever form was asked for: a URL or identifier
+      // resolves to the same `<category>:<o:id>` search returns.
+      const result: z.output<typeof FETCH_OUTPUT> = { id: `${subset}:${localId}`, title, text, url, category: subset, metadata };
       // Say WHICH text arrived. A catalogue blurb and a transcription of what was
       // actually said support very different claims, and the two are
       // indistinguishable once both are just `text`.

@@ -17,7 +17,7 @@ authors:
     affiliation: "University of Bayreuth"
     email: frederick.madore@uni-bayreuth.de
 repository-code: "https://github.com/fmadore/iwac-mcp-server"
-url: "https://islam.zmo.de/s/westafrica/"
+url: "https://islam.zmo.de/westafrica/"
 # Zenodo concept DOI: always resolves to the newest version, so it never needs
 # updating here. Per-version DOIs are listed on the Zenodo record itself.
 doi: 10.5281/zenodo.21805837
@@ -52,7 +52,7 @@ references:
         family-names: Madore
         orcid: "https://orcid.org/0000-0003-0959-2092"
     year: 2026
-    url: "https://islam.zmo.de/s/westafrica/"
+    url: "https://islam.zmo.de/westafrica/"
     notes: "The collection this server reads from."
   - type: data
     title: "Islam West Africa Collection (Hugging Face dataset)"

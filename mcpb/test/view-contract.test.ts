@@ -24,7 +24,7 @@ test("view dispatch rejects unknown and inherited object keys", () => {
 });
 
 test("typed dispatch renders by tag and refuses unknown or inherited tags", () => {
-  const reader = renderView({ view: "reader", id: "articles:1", title: "Source", text: "Texte", url: "https://islam.zmo.de/s/afrique_ouest/item/1" }, {});
+  const reader = renderView({ view: "reader", id: "articles:1", title: "Source", text: "Texte", url: "https://islam.zmo.de/afrique_ouest/item/1" }, {});
   equal(reader?.title, "Source");
   // Corpus text is marked French for the press subset; the chrome stays English.
   equal(reader?.body.includes('class="source-text" lang="fr"'), true);

@@ -13,7 +13,6 @@ import {
   dateRangeFilter,
   FAST_TEXT_COLS,
   HAS_HEAVY_TEXT,
-  itemUrl,
   keywordFilter,
   limitWarning,
   resolveLimit,
@@ -93,13 +92,6 @@ describe("resolveLimit / limitWarning", () => {
       assert.equal(warn.requested_limit, bad);
       assert.match(String(warn.limit_warning), /below the minimum 1/);
     }
-  });
-});
-
-describe("itemUrl", () => {
-  it("derives the canonical IWAC page from an o:id", () => {
-    assert.equal(itemUrl(28576), "https://islam.zmo.de/s/afrique_ouest/item/28576");
-    assert.equal(itemUrl("701"), "https://islam.zmo.de/s/afrique_ouest/item/701");
   });
 });
 
@@ -386,7 +378,12 @@ describe("SUBSET_FIELDS descriptor (colsFor / TEXT_COLS / TITLE_COL)", () => {
   it("drops columns missing from the live schema instead of throwing", () => {
     const thin = new Set(["o:id", "title"]);
     const cols = colsFor("articles", thin, "summary");
-    assert.equal(cols, '"o:id" AS "id", "title"');
+    // `url` needs only `o:id`: with no `identifier` column it is the o:id page.
+    assert.equal(
+      cols,
+      `"o:id" AS "id", 'https://islam.zmo.de/afrique_ouest/item/' || CAST("o:id" AS VARCHAR) AS "url", "title"`,
+    );
+    assert.equal(colsFor("articles", new Set(["title"]), "summary"), '"title"');
   });
 });
 

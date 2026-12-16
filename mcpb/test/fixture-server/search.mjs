@@ -70,6 +70,83 @@ export async function searchChecks({ call }) {
     checkBody: (b) => (b.includes("valid_categories") ? null : "malformed id should list valid_categories"),
   });
 
+  // --- canonical URLs (IWAC-SEO 1.9.0) -------------------------------------
+  // Every `url` is derived from `identifier` and `o:id`; the fixtures' stored
+  // `iwac_url` keeps the OLD `/s/…` form on purpose, so reading it would fail.
+  const SITE = "https://islam.zmo.de/afrique_ouest/item/";
+  for (const [id, expected] of [
+    ["articles:101", `${SITE}iwac-article-0000101`],
+    ["articles:106", `${SITE}106`], // no identifier
+    ["publications:201", `${SITE}iwac-issue-0000201`],
+    ["publications:203", `${SITE}203`],
+    ["references:302", `${SITE}302`], // a Wikidata id only
+    ["references:303", `${SITE}iwac-reference-0000303`], // the iwac- value, though not first
+    ["audiovisual:603", `${SITE}iwac-video-0000603`],
+    ["images:701", `${SITE}iwac-image-0000001`],
+    ["index:403", `${SITE}iwac-index-0000403`],
+    ["index:402", `${SITE}402`],
+  ]) {
+    await call("fetch", { id }, {
+      structured: true,
+      check: (p) => (p.url === expected ? null : `${id}: url should be ${expected}, got ${p.url}`),
+    });
+  }
+  await call("search", { query: "Ramadan à Ouagadougou" }, {
+    structured: true,
+    check: (p) => {
+      const hit = p.results?.find((r) => r.id === "articles:102");
+      return hit?.url === `${SITE}iwac-article-0000102` ? null : `search url should be the new form, got ${hit?.url}`;
+    },
+  });
+  // Every form a client may hold names the same item, and fetch answers with
+  // the namespaced id search returns, whatever was asked for.
+  for (const ref of [
+    "articles:101",
+    "iwac-article-0000101",
+    "IWAC-ARTICLE-0000101",
+    "articles:iwac-article-0000101",
+    "https://islam.zmo.de/afrique_ouest/item/iwac-article-0000101",
+    "https://islam.zmo.de/westafrica/item/iwac-article-0000101",
+    "https://islam.zmo.de/s/afrique_ouest/item/101",
+    "https://islam.zmo.de/s/westafrica/item/101",
+    "https://islam.zmo.de/afrique_ouest/item/101",
+    "http://islam.zmo.de/westafrica/item/101/?foo=1#bar",
+    "islam.zmo.de/westafrica/item/101",
+    "101",
+  ]) {
+    await call("fetch", { id: ref }, {
+      structured: true,
+      check: (p) =>
+        p.id === "articles:101" && p.url === `${SITE}iwac-article-0000101`
+          ? null
+          : `fetch('${ref}') should resolve to articles:101, got ${p.id} ${p.url}`,
+    });
+  }
+  for (const [ref, needle] of [
+    ["iwac-article-0009999", "No articles item with identifier"],
+    ["https://islam.zmo.de/afrique_ouest/item-set/12", "Invalid id"],
+    ["https://example.org/afrique_ouest/item/101", "Invalid id"],
+    ["https://islam.zmo.de/s/elsewhere/item/101", "Invalid id"],
+    ["999999", "No IWAC item with id"],
+  ]) {
+    await call("fetch", { id: ref }, {
+      expectError: true,
+      checkBody: (b) => (b.includes(needle) ? null : `fetch('${ref}') should fail with '${needle}': ${b.slice(0, 200)}`),
+    });
+  }
+  // A pasted URL or identifier in `search` returns that one item.
+  for (const query of ["https://islam.zmo.de/s/afrique_ouest/item/203", "iwac-issue-0000201", "audiovisual:603"]) {
+    await call("search", { query }, {
+      structured: true,
+      check: (p) => (p.count === 1 && p.results[0]?.url?.startsWith(SITE) ? null : `search('${query}') should return the one item`),
+    });
+  }
+  // …while a bare number stays a keyword.
+  await call("search", { query: "1995" }, {
+    structured: true,
+    check: (p) => (p.results?.length !== 1 || p.results[0]?.id !== "articles:1995" ? null : "a bare number must stay a keyword"),
+  });
+
   // A query whose every token is under the 2-char floor is never RUN. Returning
   // count:0 for it would be indistinguishable from a real absence, so it must be
   // a self-correctable error instead.

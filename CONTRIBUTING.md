@@ -8,7 +8,7 @@ is research infrastructure for the Islam West Africa Collection, so the bar is
 
 The server serves what the
 [IWAC Hugging Face dataset](https://huggingface.co/datasets/fmadore/islam-west-africa-collection)
-publishes, which mirrors [islam.zmo.de](https://islam.zmo.de/s/westafrica/). If
+publishes, which mirrors [islam.zmo.de](https://islam.zmo.de/westafrica/). If
 a record is wrong, missing or duplicated there, that is a curation matter, not a
 bug here. If the dataset holds the right value and a tool returns another, that
 *is* a bug here.

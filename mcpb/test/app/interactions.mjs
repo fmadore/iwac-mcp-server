@@ -218,7 +218,7 @@ export async function interactionChecks({ fail, dom, rootEl, elements, outbound,
         subset: "images",
         filters: { country: "Togo" },
         total_matches: 1,
-        rows: [{ id: "images:701", title: "Mosquée", url: "https://islam.zmo.de/s/afrique_ouest/item/701" }],
+        rows: [{ id: "images:701", title: "Mosquée", url: "https://islam.zmo.de/afrique_ouest/item/iwac-image-0000001" }],
       });
     outbound.length = 0;
     rootEl.querySelector('[data-id="images:701"]')?.click();
@@ -230,7 +230,7 @@ export async function interactionChecks({ fail, dom, rootEl, elements, outbound,
         id: "images:701",
         title: "Mosquée",
         text: "<script>not executable</script>",
-        url: "https://islam.zmo.de/s/afrique_ouest/item/701",
+        url: "https://islam.zmo.de/afrique_ouest/item/iwac-image-0000001",
         metadata: {},
       });
     if (!rootEl.querySelector(".source-text") || rootEl.querySelector("script"))

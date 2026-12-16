@@ -2,6 +2,7 @@ import type { Subset } from "../config.js";
 import { q, type Row } from "../db.js";
 import { requestProvenance } from "../provenance.js";
 import { TITLE_COL } from "./shared/fields.js";
+import { canonicalUrlSql } from "./shared/urls.js";
 import { validateDateBounds } from "./shared/filters.js";
 
 export const EXPORT_MODES = ["manifest", "csl_json", "bibtex"] as const;
@@ -11,11 +12,14 @@ export const isExportMode = (mode: string): mode is ExportMode => (EXPORT_MODES 
 /** Select citation metadata only. Body, model annotations and vectors never enter an export. */
 export function citationProjection(subset: Subset, schema: Set<string>): string {
   const fields = new Map([
-    ["o:id", "id"], ["iwac_url", "url"], [TITLE_COL[subset], "title"], ["pub_date", "date"],
+    ["o:id", "id"], [TITLE_COL[subset], "title"], ["pub_date", "date"],
     ...["author", "creator", "editor", "newspaper", "publisher", "book_title", "is_part_of", "type", "doi",
       "volume", "issue", "page_start", "page_end", "edition", "language"].map((field): [string, string] => [field, field]),
   ]);
-  return [...fields].filter(([field]) => schema.has(field)).map(([field, alias]) => `${q(field)} AS ${q(alias)}`).join(", ");
+  const columns = [...fields].filter(([field]) => schema.has(field)).map(([field, alias]) => `${q(field)} AS ${q(alias)}`);
+  // The canonical page, derived like every result's (shared/urls.ts), not the stored `iwac_url`.
+  if (schema.has("o:id")) columns.splice(1, 0, `${canonicalUrlSql(schema)} AS ${q("url")}`);
+  return columns.join(", ");
 }
 
 const value = (row: Row, field: string): string | undefined => {

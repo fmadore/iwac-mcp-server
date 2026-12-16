@@ -125,7 +125,7 @@ Batch only the 2–3 checks that test your actual claims:
 
 ## Citation & Reporting Conventions
 
-- **Articles / items:** Item ID, title, outlet, date, country, and verbatim `url` as a Markdown link. Example: `#5736, "La communauté musulmane célèbre le Maouloud", Togo-Presse, 2005-04-23, Togo, https://islam.zmo.de/s/afrique_ouest/item/5736`
+- **Articles / items:** Item ID, title, outlet, date, country, and verbatim `url` as a Markdown link. Example: `#5736, "La communauté musulmane célèbre le Maouloud", Togo-Presse, 2005-04-23, Togo, https://islam.zmo.de/afrique_ouest/item/iwac-article-0002587`
 - **Index entries:** `Index #1234, "CERFI", Organisation, frequency: 45`
 - **Null results:** `Search for [term] in [tool] with [parameters] returned 0 results.`
 - **Evidence-base ledger:** `Evidence base: 4 articles + 1 document read in full; 18 articles triaged on description_ai; 1,909 keyword matches surveyed by count.`

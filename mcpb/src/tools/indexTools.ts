@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ensureView, getById, q, selectList, type Bindable } from "../db.js";
 import {
+  canonicalUrlSql,
   capOffset,
   colsFor,
   COUNTRIES,
@@ -113,7 +114,7 @@ export function registerIndexTools(server: Server): void {
       ...toolMeta("Get index entry details"),
       description:
         "Get full details of an authority index record (person, place, organisation, event, subject) by id " +
-        "(raw dataset columns, French names — Titre, Prénom, Coordonnées…), plus `same_as`: its Wikidata, " +
+        "(raw dataset columns, French names — Titre, Prénom, Coordonnées…), plus `url` and `same_as`: its Wikidata, " +
         "ORCID and OpenAlex URLs where curated.",
       inputSchema: z.strictObject({ entry_id: z.number().int() }),
     },
@@ -122,8 +123,15 @@ export function registerIndexTools(server: Server): void {
       // Raw columns (bare ids included), plus the same `same_as` URLs that
       // search_index rows carry, so the entry can be linked out as returned.
       const sameAs = sameAsField(["wikidata", "orcid", "openalex"]);
-      const extra = selectList(schema, [[sameAs.expr, "same_as", sameAs.requires]]);
-      const row = await getById("index", extra ? `*, ${extra}` : "*", entry_id);
+      // `url` is the canonical page every other tool returns (shared/urls.ts);
+      // the stored `iwac_url` is left out, since it kept the old `/s/…` form
+      // until the dataset was regenerated and would offer a second link to cite.
+      const extra = selectList(schema, [
+        [canonicalUrlSql(schema), "url", ["o:id"]],
+        [sameAs.expr, "same_as", sameAs.requires],
+      ]);
+      const all = schema.has("iwac_url") ? `* EXCLUDE (${q("iwac_url")})` : "*";
+      const row = await getById("index", extra ? `${all}, ${extra}` : all, entry_id);
       if (!row) return errorResult({ error: `Index entry ${entry_id} not found` });
       return textResult(row);
     },

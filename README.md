@@ -8,7 +8,7 @@
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.21805837-blue)](https://doi.org/10.5281/zenodo.21805837)
 
 A read-only [Model Context Protocol](https://modelcontextprotocol.io/) server for the
-[Islam West Africa Collection (IWAC)](https://islam.zmo.de/s/westafrica/).
+[Islam West Africa Collection (IWAC)](https://islam.zmo.de/westafrica/).
 Ships as a one-click [Desktop Extension](https://github.com/modelcontextprotocol/mcpb)
 (`.mcpb`) for Claude Desktop, backed by the
 [IWAC Hugging Face dataset](https://huggingface.co/datasets/fmadore/islam-west-africa-collection).
@@ -253,7 +253,13 @@ instead of the whole text. When the whole text is what you want, they serve it i
 and passing that back as `offset` reads on to the end.
 
 Every result object includes a `url` field pointing at the canonical IWAC record,
-e.g. `https://islam.zmo.de/s/afrique_ouest/item/28576`.
+named by its IWAC identifier, e.g.
+`https://islam.zmo.de/afrique_ouest/item/iwac-article-0005920`; a record without
+one keeps its numeric id (`https://islam.zmo.de/afrique_ouest/item/246341`). The
+server derives it from the dataset's `identifier` and `o:id` columns. `fetch`,
+`get_similar_items` and `search` also accept an item URL, old
+(`/s/afrique_ouest/item/28576`) or current, on either site, or a bare
+identifier, alongside the namespaced ids `search` returns.
 
 ## About the collection
 
@@ -395,7 +401,7 @@ ran, take the per-version DOI from the
 [Zenodo record](https://doi.org/10.5281/zenodo.21805837).
 
 If the software helped you reach a finding, please cite the
-[collection itself](https://islam.zmo.de/s/westafrica/) as well — that is where
+[collection itself](https://islam.zmo.de/westafrica/) as well — that is where
 the curatorial work lives.
 
 ## Privacy
@@ -411,5 +417,5 @@ terms, and the desktop extension keeps every search on your computer. See the
 ## Related
 
 - [IWAC Hugging Face Dataset](https://huggingface.co/datasets/fmadore/islam-west-africa-collection)
-- [IWAC digital collection](https://islam.zmo.de/s/westafrica/)
+- [IWAC digital collection](https://islam.zmo.de/westafrica/)
 - [Desktop Extensions spec (MCPB)](https://github.com/modelcontextprotocol/mcpb)

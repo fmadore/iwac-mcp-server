@@ -9,7 +9,7 @@ items in [TODO.md](../TODO.md).
 |---|---|
 | D1 | **Read-only.** No tool writes to the collection or the dataset. |
 | D2 | **Data from the Hugging Face dataset**, lazily downloaded per subset and queried through DuckDB views; the server never queries islam.zmo.de's Omeka S at request time. |
-| D3 | **Every result carries its canonical `url`** on islam.zmo.de; citations use it. |
+| D3 | **Every result carries its canonical `url`** on islam.zmo.de; citations use it. Since IWAC-SEO 1.9.0 it is derived in one place (`src/tools/shared/urls.ts`) from `identifier` and `o:id`, never read from the dataset's `iwac_url`; ids stay the namespaced `<subset>:<o:id>`. |
 | D4 | **Public by default.** The private full mirror needs an explicit opt-in, and HTTP mode serves it only with a second flag (`IWAC_ALLOW_PRIVATE_HTTP`). |
 | D5 | **HTTP mode refuses to start without a bearer token.** The public endpoint is open through nginx, which holds the token; the container is never reachable unauthenticated. |
 | D6 | **Tool names are stable**: tools are added, not renamed. |

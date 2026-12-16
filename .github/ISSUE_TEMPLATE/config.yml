@@ -1,7 +1,7 @@
 blank_issues_enabled: true
 contact_links:
   - name: A record in IWAC is wrong or missing
-    url: https://islam.zmo.de/s/westafrica/
+    url: https://islam.zmo.de/westafrica/
     about: >-
       This server serves what the IWAC dataset publishes. Check the record on
       islam.zmo.de first — if it is wrong there too, it is a curation matter,

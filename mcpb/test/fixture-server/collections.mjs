@@ -16,7 +16,8 @@ export async function collectionChecks({ call }) {
     check: (p) => {
       if (p.match_count < 1) return "unaccented keyword found nothing in publication OCR";
       // #71 / D3: the issue a model quotes from must be citable.
-      if (!String(p.url ?? "").endsWith("/203")) return `get_publication_fulltext must carry the canonical url, got ${p.url}`;
+      // 203 has no IWAC identifier, so its page is the o:id form, without `/s/`.
+      if (p.url !== "https://islam.zmo.de/afrique_ouest/item/203") return `get_publication_fulltext must carry the canonical url, got ${p.url}`;
       return null;
     },
   });
@@ -125,7 +126,8 @@ export async function collectionChecks({ call }) {
   });
   await call("get_audiovisual", { audiovisual_id: 603 }, {
     check: (p) => {
-      if (!p.url?.includes("/item/603")) return "get_audiovisual should return the IWAC catalogue page";
+      if (p.url !== "https://islam.zmo.de/afrique_ouest/item/iwac-video-0000603")
+        return `get_audiovisual should return the IWAC catalogue page, got ${p.url}`;
       if (p.external_url !== "https://www.youtube.com/watch?v=xcGWG5msEEs") return `wrong watch URL: ${p.external_url}`;
       if (p.media_url) return "a harvested row must not report a media file it does not have";
       if (p.iiif_manifest) return "a harvested row has a 0-canvas manifest, so it must not advertise one";

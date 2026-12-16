@@ -2,6 +2,7 @@ import { q, selectList } from "../../db.js";
 import { ALL_SUBSETS, type Subset } from "../../config.js";
 import { DEFAULT_SENTIMENT_MODEL, sentimentCols } from "./sentiment.js";
 import { HIJRI_COLS, HIJRI_DATE_EXPR } from "./calendar.js";
+import { canonicalUrlSql } from "./urls.js";
 
 // -----------------------------------------------------------------------------
 // Per-subset field descriptor — the ONE place that maps dataset columns to the
@@ -67,6 +68,8 @@ const VIEW_BASE: Partial<Record<FieldView, FieldView>> = {
 interface SubsetField {
   /** SQL expression — a bare column name, or a pre-quoted/complex expression. */
   expr: string;
+  /** Builds the expression from the live schema instead (overrides `expr` in projections). */
+  exprFor?: (schema: Set<string>) => string;
   /** Output alias; bare columns without one keep their own name. */
   alias?: string;
   /** Columns that must exist in the live schema (defaults to the bare column). */
@@ -87,10 +90,15 @@ interface SubsetField {
   heavy?: boolean;
 }
 
-/** Every subset leads with its id and canonical IWAC URL. */
+/**
+ * Every subset leads with its id and canonical IWAC URL. The URL is derived
+ * from `identifier` and `o:id` (canonicalUrlSql), never read from the dataset's
+ * `iwac_url`, which kept the pre-December-2026 `/s/…/item/<o:id>` form until
+ * the dataset was regenerated.
+ */
 const ID_URL = (views: FieldView[]): SubsetField[] => [
   { expr: '"o:id"', alias: "id", requires: ["o:id"], views },
-  { expr: "iwac_url", alias: "url", requires: ["iwac_url"], views },
+  { expr: "url", exprFor: canonicalUrlSql, alias: "url", requires: ["o:id"], views },
 ];
 
 /**
@@ -481,8 +489,9 @@ export function colsFor(subset: Subset, schema: Set<string>, view: FieldView): s
   for (const field of SUBSET_FIELDS[subset]) {
     if (!field.views.some((v) => chain.has(v))) continue;
     const alias = view === "fetch" && field.body ? "text" : field.alias;
-    if (alias === undefined) items.push(field.expr);
-    else items.push([field.expr, alias, field.requires ?? [field.expr]]);
+    const expr = field.exprFor ? field.exprFor(schema) : field.expr;
+    if (alias === undefined) items.push(expr);
+    else items.push([expr, alias, field.requires ?? [field.expr]]);
   }
   const projected = selectList(schema, items);
   const hasSentiment = subset === "articles" && SUBSET_FIELDS.articles.some((field) =>
@@ -519,17 +528,6 @@ export const FAST_TEXT_COLS: Record<Subset, string[]> = Object.fromEntries(
 export const HAS_HEAVY_TEXT: Record<Subset, boolean> = Object.fromEntries(
   ALL_SUBSETS.map((s) => [s, SUBSET_FIELDS[s].some((f) => f.searchable && f.heavy)]),
 ) as Record<Subset, boolean>;
-
-/**
- * The canonical IWAC item page for an `o:id`. Every subset resolves under the
- * same path, and `iwac_url` stores exactly this. Used as a FALLBACK when the
- * stored value is blank: ChatGPT builds citation metadata only when `url` is a
- * non-empty string, and the result compaction drops empty strings, so an item
- * with an unfilled `iwac_url` would otherwise come back uncitable.
- */
-export function itemUrl(id: string | number): string {
-  return `https://islam.zmo.de/s/afrique_ouest/item/${id}`;
-}
 
 /**
  * The column holding each subset's display title (the index subset uses the

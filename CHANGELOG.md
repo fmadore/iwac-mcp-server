@@ -6,6 +6,18 @@ full notes, which are also its GitHub Release body, live in
 Git history and on the [releases page](https://github.com/fmadore/iwac-mcp-server/releases).
 [docs/decisions.md](docs/decisions.md) records the decisions in force.
 
+## Unreleased
+
+Every result's `url` follows islam.zmo.de's new addresses (IWAC-SEO 1.9.0):
+`https://islam.zmo.de/afrique_ouest/item/iwac-article-0000123`, named by the
+record's IWAC identifier, or `…/afrique_ouest/item/<id>` for a record without
+one, never `/s/`. The server derives it from the dataset's `identifier` and
+`o:id` instead of reading the stored `iwac_url`, so it is right before and after
+the dataset is regenerated. `fetch`, `get_similar_items` and `search` also take
+an item URL, old or new, from either site, or a bare `iwac-…` identifier, and
+`get_index_entry` returns that `url` in place of the raw `iwac_url`. Namespaced
+ids (`articles:28576`) are unchanged.
+
 ## 6.7.1 (2026-12-15)
 
 Semantic search on articles and publications works again with the dataset's

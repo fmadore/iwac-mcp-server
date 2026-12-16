@@ -1,6 +1,6 @@
 # Connecting to the IWAC research assistant
 
-The [Islam West Africa Collection (IWAC)](https://islam.zmo.de/s/westafrica/) is
+The [Islam West Africa Collection (IWAC)](https://islam.zmo.de/westafrica/) is
 available as a **Model Context Protocol (MCP) server** — a read-only research
 interface that lets an AI assistant search and analyse the collection directly:
 ~16,700 newspaper articles, 1,500 Islamic publications, 5,000 authority records

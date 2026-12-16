@@ -48,7 +48,7 @@ Out of scope:
 - The content of the collection itself. IWAC is published material, and the tools
   are read-only by design — the server has no write path to the dataset. Requests
   about the *content* (takedowns, corrections, rights) belong on
-  [islam.zmo.de](https://islam.zmo.de/s/westafrica/), not here.
+  [islam.zmo.de](https://islam.zmo.de/westafrica/), not here.
 - Rate limiting on the public endpoint at `https://islam.zmo.de/mcp/`; it is a
   best-effort research service, and volumetric denial-of-service reports are not
   useful. Reports that a *single* cheap request can exhaust server memory or CPU

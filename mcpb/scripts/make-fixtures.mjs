@@ -20,7 +20,26 @@ const fixturesDir = path.join(root, "test", "fixtures");
 /** Records which inputs produced the files; see fixtureKey(). Not a parquet, so no view reads it. */
 const STAMP = ".stamp";
 
+/**
+ * The stored `iwac_url`, in the form the dataset kept until its regeneration
+ * after IWAC-SEO 1.9.0 (December 2026). The server derives every `url` from
+ * `identifier` and `o:id` and never reads this column, so the fixtures keep the
+ * OLD form: a result carrying it would be the regression.
+ */
 const IWAC = "https://islam.zmo.de/s/afrique_ouest/item/";
+
+/**
+ * `dcterms:identifier` for the two subsets whose CREATE above has no such
+ * column, added the way EXTERNAL_IDS adds theirs. Together with the inline
+ * values the fixtures cover every derivation path: an `iwac-…` identifier
+ * (most rows), none at all (articles 106, publications 203, most of the index),
+ * only a non-IWAC id (references 302), and an IWAC one that is not first
+ * (references 303, index 403), which must be chosen, as IWAC-SEO chooses it.
+ */
+const IDENTIFIERS = {
+  publications: { 201: "iwac-issue-0000201", 202: "iwac-issue-0000202" },
+  index: { 401: "iwac-index-0000401", 403: "Q1374085|iwac-index-0000403" },
+};
 
 /** Subsets that carry an `OCR` column, and therefore the per-row public flag. */
 const OCR_SUBSETS = ["articles", "publications", "documents", "audiovisual"];
@@ -222,7 +241,7 @@ const SUBSET_SQL = {
       embedding_OCR FLOAT[]
     );
     INSERT INTO articles VALUES
-      ('101', 'iwac-101', 'Le pèlerinage à La Mecque vu de Cotonou', 'A. Dossou',
+      ('101', 'iwac-article-0000101', 'Le pèlerinage à La Mecque vu de Cotonou', 'A. Dossou',
        'La Nation', 'Benin', '1995-06-15', 'Pèlerinage|Religion', 'Cotonou|La Mecque', 'Français',
        'Reportage sur le départ des pèlerins béninois pour La Mecque.',
        'Cette année encore, le pèlerinage à La Mecque mobilise des centaines de fidèles depuis Cotonou. Les autorités saluent l''organisation du hadj.',
@@ -231,7 +250,7 @@ const SUBSET_SQL = {
        -- field is flagged. A flagged label field would mean no majority; a
        -- flagged subjectivity just means the voters were spread.
        'Neutre', 'Central', 2.0, 'subjectivite', 'sentiment-sha256:fixture', [0.90, 0.10, 0.05, 0.02]),
-      ('102', 'iwac-102', 'Ramadan à Ouagadougou', 'B. Ouedraogo',
+      ('102', 'iwac-article-0000102', 'Ramadan à Ouagadougou', 'B. Ouedraogo',
        'Sidwaya', 'Burkina Faso', '2003-01-10', 'Mosquée|Ramadan', 'Ouagadougou', 'Français',
        'Le mois de jeûne vécu dans les mosquées de la capitale burkinabè.',
        'Le ramadan à Ouagadougou rassemble les fidèles dans les mosquées chaque soir.',
@@ -239,7 +258,7 @@ const SUBSET_SQL = {
        -- that stops the fixture's unanimity count from being a constant.
        'Positif', 'Central', 'Plutôt objectif', 95, 1, 0.58, 38.2, '${IWAC}102', 25, 0.39, 'fête - prière - ramadan', 'Positif', 'Central', 'Plutôt objectif', 'Positif', 'Très central', 'Mixte', 'Neutre', 'Central', 'Très objectif', 'Positif', 'Central', 'Plutôt objectif', 'Positif', 'Central', 'Plutôt objectif',
        'Positif', 'Central', 2.0, 'subjectivite', 'sentiment-sha256:fixture', [0.05, 0.92, 0.08, 0.01]),
-      ('103', 'iwac-103', 'La communauté musulmane célèbre la fin du ramadan', '',
+      ('103', 'iwac-article-0000103', 'La communauté musulmane célèbre la fin du ramadan', '',
        'Fraternité Matin', 'Côte d''Ivoire', '2010-11-01', 'Ramadan', 'Abidjan', 'Français',
        'Célébrations de la Korité à Abidjan.',
        'La Korité a été célébrée dans la joie à Abidjan. La communauté musulmane appelle à la paix.',
@@ -248,7 +267,7 @@ const SUBSET_SQL = {
        -- not over half, so the consensus is EMPTY and the dispute column says why. Centrality is
        -- unanimous on the same row, which is the point of storing them apart.
        '', 'Très central', 1.0, 'polarite|subjectivite', 'sentiment-sha256:fixture', [0.02, 0.88, 0.12, 0.04]),
-      ('104', 'iwac-104', 'L''islam au Niger : nouvelles associations', 'C. Issoufou',
+      ('104', 'iwac-article-0000104', 'L''islam au Niger : nouvelles associations', 'C. Issoufou',
        'Le Sahel', 'Niger', '2019-05-20', 'Islam', 'Niamey', 'Français',
        'Panorama des associations islamiques nigériennes.',
        'La communauté musulmane du Niger structure de nouvelles associations à Niamey.',
@@ -265,7 +284,7 @@ const SUBSET_SQL = {
        -- absent from agreement.scored_by_all. Centrality splits 2/2/1 with no
        -- majority; subjectivity still yields a median from the four that voted.
        'Neutre', '', 3.0, 'centralite|subjectivite', 'sentiment-sha256:fixture', [0.10, 0.15, 0.90, 0.03]),
-      ('105', 'iwac-105', 'Dossier: le hadj expliqué', 'D. Lawson',
+      ('105', 'iwac-article-0000105', 'Dossier: le hadj expliqué', 'D. Lawson',
        'Togo-Presse', 'Togo', '1987-03-02', 'Pèlerinage', 'Lomé', 'Français',
        'Long dossier pédagogique sur le pèlerinage.',
        repeat('Le pèlerinage à La Mecque commence bientôt, selon les autorités locales. ', 450),
@@ -275,7 +294,7 @@ const SUBSET_SQL = {
        -- The one row all six read alike on every scale, so nothing is disputed
        -- and the dispute column is empty rather than absent.
        'Neutre', 'Central', 2.0, '', 'sentiment-sha256:fixture', [0.86, 0.14, 0.02, 0.05]),
-      ('106', 'iwac-106', 'Polémique autour d''une mosquée', '',
+      ('106', '', 'Polémique autour d''une mosquée', '',
        'Le Matinal', 'Benin', '2001-09-14', 'Mosquée', 'Porto-Novo', 'Français',
        'Conflit foncier autour d''un projet de mosquée.',
        'La construction d''une mosquée à Porto-Novo suscite une vive polémique.',
@@ -321,23 +340,23 @@ const SUBSET_SQL = {
       lda_topic_id BIGINT, lda_topic_prob DOUBLE, lda_topic_label VARCHAR, lda_model_name VARCHAR
     );
     INSERT INTO "references" VALUES
-      ('301', 'ref-301', 'Muslim Politics across Northern Nigeria and Niger', 'Smith, John', '',
+      ('301', 'iwac-reference-0000301', 'Muslim Politics across Northern Nigeria and Niger', 'Smith, John', '',
        'Article de revue', 'Article de revue', '2015', '', '', '', '12', '3', '201', '229', 0, '', '',
        'This article surveys Muslim political mobilisation across the Niger–Nigeria borderlands. Drawing on fieldwork in Maradi, Kano and Zinder, it traces how reformist movements, Sufi orders and state institutions negotiated authority between 1990 and 2010, and argues that cross-border religious networks shaped electoral politics on both sides in ways national frames systematically miss, with lasting consequences for how sharia debates travelled.',
        '', 'Maradi|Kano', 'Anglais', 'Niger|Nigeria', '10.1000/test-301', '', 'Journal of West African Studies', '', '', '${IWAC}301',
        [0.9, 0.1, 0.0, 0.1], 0, 0.7, 'islamic_youth_association - young_woman - young_muslims', 'lda-sha256:en'),
-      ('302', 'ref-302', 'L''islam au Bénin : histoire et société', 'Kadiri, Aïcha', '',
+      ('302', 'Q58165679', 'L''islam au Bénin : histoire et société', 'Kadiri, Aïcha', '',
        'Livre', 'Livre', '1999', 'Éditions du Golfe', '', '', '', '', '', '', 240, '1re', '',
        'Synthèse historique sur les communautés musulmanes béninoises.',
        'Islam', 'Cotonou', 'Français', 'Benin', '', '', '', '', '', '${IWAC}302',
        [0.2, 0.8, 0.1, 0.1], 0, 0.8, 'houphouët_boigny - wahhabite - réformiste', 'lda-sha256:fr'),
-      ('303', 'ref-303', 'Confréries et politique au Togo', 'Mensah, Paul', 'Doe, Jane',
+      ('303', 'Q58165680|iwac-reference-0000303', 'Confréries et politique au Togo', 'Mensah, Paul', 'Doe, Jane',
        'Chapitre de livre', 'Chapitre de livre', '2005', 'Academia', 'Religions ouest-africaines', '7',
        '', '', '145', '168', 0, '', '',
        'Le chapitre analyse le rôle des confréries soufies dans la vie politique togolaise.',
        'Confréries', 'Lomé', 'Français', 'Togo', '', '', '', '', '', '${IWAC}303',
        [0.1, 0.9, 0.2, 0.0], 0, 0.8, 'houphouët_boigny - wahhabite - réformiste', 'lda-sha256:fr'),
-      ('304', 'ref-304', 'Sharia Implementation in Northern Nigeria', 'Adamu, Bello', '',
+      ('304', 'iwac-reference-0000304', 'Sharia Implementation in Northern Nigeria', 'Adamu, Bello', '',
        'Rapport', 'Rapport', '2003', 'Policy Institute', '', '', '', '', '', '', 88, '', '',
        'Report on the first years of sharia implementation across twelve northern Nigerian states.',
        '', 'Kano', 'Anglais', 'Nigeria', '', 'https://example.org/report-304', '', '', '', '${IWAC}304',
@@ -353,12 +372,12 @@ const SUBSET_SQL = {
       embedding_OCR FLOAT[]
     );
     INSERT INTO documents VALUES
-      ('501', 'doc-501', 'Rapport annuel de l''AEEMB', 'AEEMB', 'Burkina Faso', '1994-01-01',
+      ('501', 'iwac-document-0000501', 'Rapport annuel de l''AEEMB', 'AEEMB', 'Burkina Faso', '1994-01-01',
        'Rapport', 'Association|Éducation', 'Ouagadougou', 'Français', 24, 'Archives AEEMB', '',
        'Rapport d''activités annuel de l''association des élèves et étudiants musulmans du Burkina.',
        850, 'L''association des élèves et étudiants musulmans du Burkina dresse le bilan de l''année : camps de formation, prêches et actions sociales.', '${IWAC}501',
        [0.1, 0.2, 0.9, 0.1]),
-      ('502', 'doc-502', 'Tract de la communauté musulmane de Lomé', '', 'Togo', '1990',
+      ('502', 'iwac-document-0000502', 'Tract de la communauté musulmane de Lomé', '', 'Togo', '1990',
        'Tract', 'Mosquée', 'Lomé', 'Français', 2, '', '',
        'Tract appelant à la solidarité pour la construction d''une mosquée.',
        210, 'Appel aux fidèles : contribuez à la construction de la nouvelle mosquée centrale de Lomé.', '${IWAC}502',
@@ -401,7 +420,7 @@ const SUBSET_SQL = {
     -- filter shipped validating against values no row could ever hold.
     -- extent is an ISO-8601 duration, as in the parquet ("PT58M", not "58 min").
     INSERT INTO audiovisual VALUES
-      ('601', 'av-601', '2023-05-01', '${IWAC}601', 'https://islam.zmo.de/iiif/3/601/manifest',
+      ('601', 'iwac-video-0000601', '2023-05-01', '${IWAC}601', 'https://islam.zmo.de/iiif/3/601/manifest',
        'https://example.org/media/601.mp3', '', '', 'deposited',
        'Tafsir du Ramadan à Kano', 'Sheikh Abubakar', 'Radio Kano', 'Nigeria', '2020-04-25',
        'Sheikh Abubakar explains the fasting rules that apply to a traveller.|Sheikh Abubakar ya bayyana hukuncin azumi ga matafiyi.',
@@ -409,7 +428,7 @@ const SUBSET_SQL = {
        'Enregistrement vidéo', 'In Copyright - Rights-Holder(s) Unlocatable or Unidentifiable',
        'Aleksei Akseshin|Vincent Favier', 'Ramadan|Tafsir', 'Kano', 'Haoussa', 'Radio Kano',
        'Bismillah. Sannu da zuwa. Tafsirin yau yana magana kan azumin Ramadan da sadaka.'),
-      ('602', 'av-602', '2023-06-12', '${IWAC}602', '', 'https://example.org/media/602.mp4', '', '', 'deposited',
+      ('602', 'iwac-video-0000602', '2023-06-12', '${IWAC}602', '', 'https://example.org/media/602.mp4', '', '', 'deposited',
        'Friday sermon in Abuja', 'Imam Yusuf', '', 'Nigeria', '2021-06-11',
        'Retransmission intégrale du prêche, suivie d''un appel à la concorde entre les communautés.',
        '', '', '', '', 'PT41M', 2460, 'DVD',
@@ -417,7 +436,7 @@ const SUBSET_SQL = {
        'Aleksei Akseshin|Vincent Favier', 'Prêche', 'Abuja', 'Arabe|Anglais', '', ''),
       -- The harvested cohort: Burkinabè, francophone, no file, no creator, no
       -- transcription — reachable only by title, channel and its own blurb.
-      ('603', 'av-603', '2024-05-21', '${IWAC}603', '', '',
+      ('603', 'iwac-video-0000603', '2024-05-21', '${IWAC}603', '', '',
        'https://islam.zmo.de/files/medium/603.jpg', 'https://www.youtube.com/watch?v=xcGWG5msEEs', 'youtube',
        'FAIB : installation du nouveau président', '',
        'RTB - Radiodiffusion Télévision du Burkina', 'Burkina Faso', '2024-05-20',
@@ -587,6 +606,13 @@ async function main() {
       for (const [oid, values] of Object.entries(rows)) {
         const set = Object.entries(values).map(([c, v]) => `${c} = '${v}'`).join(", ");
         await conn.run(`UPDATE ${table} SET ${set} WHERE CAST("o:id" AS VARCHAR) = '${oid}'`);
+      }
+    }
+    if (IDENTIFIERS[subset]) {
+      await conn.run(`ALTER TABLE ${table} ADD COLUMN identifier VARCHAR`);
+      await conn.run(`UPDATE ${table} SET identifier = ''`);
+      for (const [oid, value] of Object.entries(IDENTIFIERS[subset])) {
+        await conn.run(`UPDATE ${table} SET identifier = '${value}' WHERE CAST("o:id" AS VARCHAR) = '${oid}'`);
       }
     }
     // NULL, not '', where a row has no list: the parquet stores a null cell.
