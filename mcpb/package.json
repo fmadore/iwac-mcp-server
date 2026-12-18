@@ -90,8 +90,8 @@
     "gpt-tokenizer": "^4.1.2",
     "linkedom": "^0.18.15",
     "playwright": "1.66.1",
-    "rimraf": "^6.1.4",
-    "tsx": "^4.23.15",
+    "rimraf": "^6.1.5",
+    "tsx": "^4.23.16",
     "typescript": "^7.1.2"
   },
   "allowScripts": {
