@@ -73,13 +73,13 @@
   - [ ] Documentation URL: the README works, but a short page aimed at
     researchers (what the connector reads, example prompts) would serve the
     listing better. Public docs are required by the publish date.
-  - [ ] Privacy policy URL. Drafted 2026-12-07 as [`docs/privacy.md`](docs/privacy.md)
-    (hosted endpoint, desktop extension, self-hosted; nginx logs no request
+  - [ ] Privacy policy URL. Merged on `main` as [`docs/privacy.md`](docs/privacy.md)
+    (#92; hosted endpoint, desktop extension, self-hosted; nginx logs no request
     bodies, size-capped Docker log rotation, no telemetry) and listed first in
-    the manifest's `privacy_policies`. Still to do: confirm with ZMO / Bayreuth
-    who the data controller is, and use the `main` URL once merged
+    the manifest's `privacy_policies`
     (`https://github.com/fmadore/iwac-mcp-server/blob/main/docs/privacy.md`).
-    It also serves the ChatGPT plugin listing, which requires one.
+    Still to do: confirm with ZMO / Bayreuth who the data controller is before
+    submitting to the Claude / ChatGPT directories.
   - [ ] **3 to 5 carousel screenshots**: PNG, at least 1000 px wide, cropped
     to the app response without the prompt, each with its prompt text supplied
     separately; no GIF or video. `mcpb/scripts/capture-charts.mjs` already
@@ -175,6 +175,27 @@
     preloads a recording provider into the built server and checks the
     `tools/call` span and duration, and that nothing is recorded without the
     variable.
+
+- [x] **Move to MCP TypeScript SDK 2.6.0 and ext-apps 2.2.0** (released
+  2026-12-17 and 2026-12-16). Server and client bumped to `~2.6.0`,
+  `@modelcontextprotocol/node` to `^2.1.3`, and `@modelcontextprotocol/ext-apps`
+  to `^2.2.0` (with `semver@7.8.6` clearing GHSA-rfgr-cjwv-66j6 and runtime
+  Dockerfile pruning inlined `node_modules/@opentelemetry`):
+  - `SkillsExtension` migrated from deprecated `attach(server)` to
+    `new McpServer(info, { extensions: [skills] })` (`src/tools/skills.ts`,
+    `src/index.ts`). Minor pin stays while `extensions` is experimental.
+  - Events (SEP-3415) and Tasks (`io.modelcontextprotocol/tasks`) skipped for
+    now: IWAC is a stateless, daily-refreshed read-only corpus without per-user
+    OAuth principals on the public endpoint.
+  - `SUPPORTED_MODERN_PROTOCOL_VERSIONS` is still not exported, so
+    `src/serverCard.ts` keeps naming `2026-07-28`.
+  - `ext-apps` 2.2.0: UI resources (`src/tools/appUi.ts`) now declare
+    `_meta.ui.availableDisplayModes` (and `preferredDisplayMode: "fullscreen"`
+    on `charts-wide.html` in both `resources/list` and `resources/read`);
+    `get_collection_stats` declares both standard `_meta.ui.entrypoints` and
+    legacy `"openai/ui"`; and `src/app/charts.ts` persists and restores
+    view-local options via `ui/set-view-state` / `hostContext.viewState` when
+    the host advertises `viewState` (honouring `maxBytes` and `readOnly`).
 
 - [ ] **Code-sign the `.mcpb`** with a trusted code-signing cert
   (DigiCert / SSL.com, ~$100/yr) so Claude Desktop stops showing the generic

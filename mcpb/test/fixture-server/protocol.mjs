@@ -72,16 +72,31 @@ export async function handshakeChecks({ root, client, fail }) {
     }
   }
 
-  // The full-screen copy: same document, plus Claude's one-time display hint.
-  // Over stdio there is no connector URL, so neither copy names a sandbox host.
+  // The full-screen copy: same document, plus ext-apps 2.2 display modes and
+  // preferredDisplayMode hint. Over stdio there is no connector URL, so neither
+  // copy names a sandbox host.
   {
+    const resources = (await client.listResources()).resources;
+    const listedWide = resources.find((r) => r.uri === "ui://iwac/charts-wide.html");
+    const listedNarrow = resources.find((r) => r.uri === "ui://iwac/charts.html");
     const wide = await client.readResource({ uri: "ui://iwac/charts-wide.html" });
     const narrow = await client.readResource({ uri: "ui://iwac/charts.html" });
     if (wide.contents[0]?.text !== narrow.contents[0]?.text) fail("the full-screen chart resource must serve the same document");
     if (wide.contents[0]?._meta?.ui?.preferredDisplayMode !== "fullscreen")
       fail(`full-screen resource should prefer fullscreen, got ${JSON.stringify(wide.contents[0]?._meta)}`);
+    if (listedWide?._meta?.ui?.preferredDisplayMode !== "fullscreen")
+      fail(`full-screen resource list entry should prefer fullscreen, got ${JSON.stringify(listedWide?._meta)}`);
     if (narrow.contents[0]?._meta?.ui?.preferredDisplayMode !== undefined)
       fail("the shared chart resource must not ask for fullscreen: every small chart would open in the side panel");
+    for (const [label, meta] of [
+      ["list wide", listedWide?._meta?.ui],
+      ["list narrow", listedNarrow?._meta?.ui],
+      ["read wide", wide.contents[0]?._meta?.ui],
+      ["read narrow", narrow.contents[0]?._meta?.ui],
+    ]) {
+      if (JSON.stringify(meta?.availableDisplayModes) !== JSON.stringify(["inline", "fullscreen"]))
+        fail(`${label} should declare availableDisplayModes [inline, fullscreen], got ${JSON.stringify(meta)}`);
+    }
     for (const read of [wide, narrow])
       if (read.contents[0]?._meta?.ui?.domain !== undefined) fail("stdio must not declare a sandbox domain (it has no connector URL)");
   }
@@ -95,12 +110,17 @@ export async function handshakeChecks({ root, client, fail }) {
 
   const tools = await client.listTools();
   const names = tools.tools.map((t) => t.name);
-  // Exactly one tool opens IWAC without a prompt, and it must meet Claude's
-  // entry-point conditions: a UI, model-visible, no required input, a safe name.
+  // Exactly one tool opens IWAC without a prompt, declared via both the
+  // standard MCP Apps `_meta.ui.entrypoints` (ext-apps 2.2) and legacy
+  // `openai/ui`, meeting entry-point conditions: UI, model-visible, no required
+  // input, safe name.
   {
     const entries = tools.tools.filter((t) => t._meta?.["openai/ui"]?.entrypoints?.some((e) => e.type === "global"));
+    const stdEntries = tools.tools.filter((t) => t._meta?.ui?.entrypoints?.some((e) => e.type === "global"));
     if (entries.map((t) => t.name).join() !== "get_collection_stats")
-      fail(`get_collection_stats should be the one global entry point, got ${entries.map((t) => t.name).join(", ") || "none"}`);
+      fail(`get_collection_stats should be the one legacy global entry point, got ${entries.map((t) => t.name).join(", ") || "none"}`);
+    if (stdEntries.map((t) => t.name).join() !== "get_collection_stats")
+      fail(`get_collection_stats should be the one standard _meta.ui global entry point, got ${stdEntries.map((t) => t.name).join(", ") || "none"}`);
     for (const t of entries) {
       if ((t.inputSchema?.required ?? []).length) fail(`entry point ${t.name} must have no required input`);
       if (/__|\.\.|\._|_\./.test(t.name)) fail(`entry point name ${t.name} breaks Claude's naming rule`);

@@ -10,8 +10,8 @@
 // the manifest's size and digest; on top of that, every assertion here re-reads
 // the ORIGINAL file from disk, so a manifest computed from mangled bytes fails too.
 //
-// `attach()` is @experimental in the SDK, so this file is also the contract test
-// that a minor SDK bump has not rewired it.
+// `extensions: [skills]` is @experimental in the SDK, so this file is also the
+// contract test that a minor SDK bump has not rewired it.
 //
 // Run via `npm run test:skills`. Requires a prior `npm run build`.
 import { createHash } from "node:crypto";

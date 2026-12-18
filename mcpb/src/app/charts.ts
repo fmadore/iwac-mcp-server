@@ -39,9 +39,11 @@ import { selectionFrom } from "../selection.js";
 import { VIEW_DATA_META_KEY } from "../viewContract.js";
 
 declare const __IWAC_VERSION__: string;
-// Declaring the modes lets a host offer its own expand control. Picture in
-// picture is left out on purpose: a heatmap or a reader page needs width, and a
-// thumbnail-sized frame would show a scroll box rather than a chart.
+// Display modes are declared on the UI resource (`_meta.ui.availableDisplayModes`
+// in src/tools/appUi.ts, ext-apps 2.2) and mirrored here per the SDK's
+// deprecation note for hosts that have not moved to resource-level metadata yet.
+// Picture in picture is left out on purpose: a heatmap or a reader page needs
+// width, and a thumbnail-sized frame would show a scroll box rather than a chart.
 //
 // The WebMCP bridge (ext-apps 2.1) stays off although the view now registers
 // tools (appTools.ts). Those reach the host over the Apps `tools/list` and
@@ -64,6 +66,62 @@ let transientError: string | null = null;
 /** View-local UI state (see shell.ts), discarded whenever the view changes. */
 let options: ViewOptions = {};
 let optionsView: string | undefined;
+type PrimitiveOption = string | number | boolean;
+type SavedViewState = { version: 1; view: string; options: Record<string, PrimitiveOption> };
+/** Saved view options handed over by the host at `connect()`, held until the
+ * matching initial `ontoolresult` arrives so reload restores user toggles. */
+let pendingRestoredState: { view: string; options: Record<string, PrimitiveOption> } | undefined;
+/** True once the host holds saved view state for this frame, so clearing it on
+ * navigation sends `null` only when something was actually stored. */
+let viewStateDirty = false;
+const textEncoder = typeof TextEncoder === "function" ? new TextEncoder() : undefined;
+
+function parseSavedViewState(raw: unknown): { view: string; options: Record<string, PrimitiveOption> } | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  if (record.version !== 1 || typeof record.view !== "string" || !record.view) return undefined;
+  const rawOptions = record.options;
+  if (!rawOptions || typeof rawOptions !== "object" || Array.isArray(rawOptions)) return undefined;
+  const cleaned: Record<string, PrimitiveOption> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(rawOptions)) {
+    if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+    if (typeof v === "string" || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v))) {
+      cleaned[k] = v;
+      count++;
+    }
+  }
+  return count > 0 ? { view: record.view, options: cleaned } : undefined;
+}
+
+function serializableOptions(opts: ViewOptions): Record<string, PrimitiveOption> {
+  const out: Record<string, PrimitiveOption> = {};
+  for (const [k, v] of Object.entries(opts)) {
+    if (typeof v === "string" || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v))) out[k] = v;
+  }
+  return out;
+}
+
+/** Persist view-local toggles (metric, layout, shares, timeline) with hosts
+ * that advertise the `viewState` capability (ext-apps 2.2), staying within
+ * `maxBytes` and skipping read-only hosts. */
+function persistViewState(): void {
+  const cap = app.getHostCapabilities()?.viewState;
+  if (!connected || !cap || cap.readOnly) return;
+  const cleaned = serializableOptions(options);
+  const next: SavedViewState | null =
+    current.view && Object.keys(cleaned).length > 0 ? { version: 1, view: current.view, options: cleaned } : null;
+  if (next === null && !viewStateDirty) return;
+  if (next !== null) {
+    const json = JSON.stringify(next);
+    const bytes = textEncoder ? textEncoder.encode(json).byteLength : json.length;
+    if (bytes > cap.maxBytes) return;
+  }
+  viewStateDirty = next !== null;
+  void app.setViewState(next, hostRequestOptions).catch((err) => {
+    console.warn("[iwac] could not save view state:", err);
+  });
+}
 const requests = new ViewRequests(root);
 const history: { payload: BasePayload; options: ViewOptions }[] = [];
 type DisplayMode = McpUiDisplayMode;
@@ -182,6 +240,7 @@ function navigate(next: BasePayload): void {
     if (history.length > 30) history.shift();
   }
   render(next);
+  persistViewState();
   root.querySelector<HTMLElement>("h1")?.focus?.();
 }
 
@@ -293,6 +352,7 @@ const ctx: ViewContext = {
     const focused = document.activeElement?.id;
     options = { ...options, [key]: value };
     render(current);
+    persistViewState();
     if (focused) document.getElementById(focused)?.focus?.();
   },
   canDownload: false,
@@ -437,6 +497,7 @@ function render(payload: BasePayload): void {
         optionsView = previous.payload.view;
         transientError = null;
         render(previous.payload);
+        persistViewState();
         root.querySelector<HTMLElement>("h1")?.focus?.();
       },
     });
@@ -638,7 +699,15 @@ app.ontoolresult = (result) => {
   invalidateRequests();
   history.length = 0;
   transientError = null;
-  render(readPayload(result));
+  const next = readPayload(result);
+  const restored = pendingRestoredState;
+  pendingRestoredState = undefined;
+  if (restored && next.view === restored.view) {
+    options = { ...restored.options };
+    optionsView = next.view;
+  }
+  render(next);
+  if (!restored || next.view !== restored.view) persistViewState();
 };
 
 // The host forwards the model's arguments before the server answers. Show
@@ -700,9 +769,19 @@ app
     const caps = app.getHostCapabilities();
     ctx.canDownload = Boolean(caps?.downloadFile);
     ctx.canOpenLink = Boolean(caps?.openLinks);
+    const saved = parseSavedViewState(host?.viewState);
+    if (saved) {
+      viewStateDirty = true;
+      if (current.view === saved.view) {
+        options = { ...saved.options };
+        optionsView = saved.view;
+      } else if (!rendered) {
+        pendingRestoredState = saved;
+      }
+    }
     // The tool result usually arrives after connect(), but a host that
     // delivered it first would have rendered with the wrong theme and without
-    // the capability-gated actions.
+    // the capability-gated actions (or saved view state).
     if (current.view) render(current);
   })
   .catch((err) => {

@@ -2,7 +2,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { registeredToolNames, registerServerFeatures } from "./tools/register.js";
-import { attachSkills } from "./tools/skills.js";
+import { skillsExtensions } from "./tools/skills.js";
 import { SERVER_ICON } from "./serverIcon.js";
 import { startHttpServer } from "./http.js";
 import { stopSharedWork } from "./request.js";
@@ -66,6 +66,10 @@ const MAX_TOOL_INPUT_ELEMENTS = 1_000;
  * decides which era a given connection speaks, not this function.
  */
 export function createServer(): McpServer {
+  // The SEP-2640 Skills extension declares its own capability via `extensions`,
+  // and only when this build carries a skill: a host never negotiates the
+  // extension against an empty catalogue.
+  const extensions = skillsExtensions();
   const server = new McpServer(
     { name: "iwac-mcp-server", version: VERSION, icons: [SERVER_ICON] },
     {
@@ -78,6 +82,7 @@ export function createServer(): McpServer {
       // They are recorded only once the operator registers an OpenTelemetry
       // SDK in this process (README, "OpenTelemetry").
       openTelemetry: config.openTelemetry,
+      ...(extensions.length ? { extensions } : {}),
       capabilities: {
         // McpServer defaults every list to `listChanged: true`, but these lists
         // are fixed at build time (see CACHE_HINTS) and never change on a live
@@ -92,10 +97,6 @@ export function createServer(): McpServer {
     },
   );
   registerServerFeatures(server);
-  // The SEP-2640 Skills extension declares its own capability on attach, and
-  // only when this build carries a skill: a host never negotiates the
-  // extension against an empty catalogue.
-  attachSkills(server);
   return server;
 }
 

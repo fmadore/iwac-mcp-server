@@ -14,7 +14,7 @@ const hostHtml = `<!doctype html><html><head><meta name="viewport" content="widt
 <iframe id="app" title="IWAC research view" sandbox="allow-scripts allow-same-origin" src="/app"></iframe>
 <script>
 const frame=document.getElementById('app');
-window.host={ready:false,pending:[],responses:{},downloads:[],links:[],contexts:[],messages:[],displayRequests:[],displayPending:[],deny:{},displayMode:'inline',forceDisplayMode:null,deferDisplay:false,
+window.host={ready:false,pending:[],responses:{},downloads:[],links:[],contexts:[],messages:[],displayRequests:[],displayPending:[],viewStates:[],deny:{},displayMode:'inline',forceDisplayMode:null,deferDisplay:false,
   send(message){frame.contentWindow.postMessage(message,location.origin)},
   payload(payload){this.send({jsonrpc:'2.0',method:'ui/notifications/tool-result',params:{content:[{type:'text',text:JSON.stringify(payload)}],structuredContent:payload}})},
   answer(id,payload,isError=false){this.send({jsonrpc:'2.0',id,result:{content:[{type:'text',text:JSON.stringify(payload)}],structuredContent:payload,...(isError?{isError:true}:{})}})},
@@ -28,10 +28,12 @@ window.addEventListener('message',event=>{
  if(m.id!==undefined&&!m.method){h.responses[m.id]=m;return;}
  if(m.method==='ui/initialize'){
    h.init=m.params;
-   const params=new URLSearchParams(location.search),minimal=params.has('minimal'),messageOnly=params.has('messageOnly'),structuredOnly=params.has('structuredOnly');
-   const capabilities=minimal?{serverTools:{}}:{serverTools:{},downloadFile:{},openLinks:{},message:{text:{}},...(!messageOnly?{updateModelContext:structuredOnly?{structuredContent:{}}:{text:{}}}:{})};
+   const params=new URLSearchParams(location.search),minimal=params.has('minimal'),messageOnly=params.has('messageOnly'),structuredOnly=params.has('structuredOnly'),withViewState=params.has('viewState'),readOnlyViewState=params.has('viewStateReadOnly');
+   const capabilities=minimal?{serverTools:{}}:{serverTools:{},downloadFile:{},openLinks:{},message:{text:{}},...(!messageOnly?{updateModelContext:structuredOnly?{structuredContent:{}}:{text:{}}}:{}),...(withViewState?{viewState:{maxBytes:4096,...(readOnlyViewState?{readOnly:true}:{})}}:{})};
    if(params.has('readOnly'))delete capabilities.serverTools;
-   h.send({jsonrpc:'2.0',id:m.id,result:{protocolVersion:m.params.protocolVersion,hostInfo:{name:'browser-test',version:'1'},hostCapabilities:capabilities,hostContext:{theme:'light',displayMode:'inline',availableDisplayModes:minimal?['inline']:['inline','fullscreen']}}});h.ready=true;
+   const savedRaw=params.get('savedState');
+   const viewState=savedRaw?JSON.parse(savedRaw):null;
+   h.send({jsonrpc:'2.0',id:m.id,result:{protocolVersion:m.params.protocolVersion,hostInfo:{name:'browser-test',version:'1'},hostCapabilities:capabilities,hostContext:{theme:'light',displayMode:'inline',availableDisplayModes:minimal?['inline']:['inline','fullscreen'],...(withViewState?{viewState}:{})}}});h.ready=true;
  }else if(m.method==='tools/call')h.pending.push(m);
  else if(m.method==='ui/download-file'){h.downloads.push(m.params);h.send({jsonrpc:'2.0',id:m.id,result:{isError:Boolean(h.deny.downloadFile)}})}
  else if(m.method==='ui/open-link'){h.links.push(m.params);h.send({jsonrpc:'2.0',id:m.id,result:{isError:Boolean(h.deny.openLinks)}})}
@@ -45,6 +47,10 @@ window.addEventListener('message',event=>{
    if(h.deferDisplay){h.displayPending.push(m);return;}
    h.displayMode=h.forceDisplayMode??m.params.mode;
    h.send({jsonrpc:'2.0',id:m.id,result:{mode:h.displayMode}});
+ }
+ else if(m.method==='ui/set-view-state'){
+   h.viewStates.push(m.params.state);
+   h.send({jsonrpc:'2.0',id:m.id,result:{}});
  }
 });
 </script></body></html>`;
@@ -452,7 +458,43 @@ await withFixtureScope(async (scope) => {
     assert.ok(!bridged.includes("planted"), `a document.modelContext tool leaked into tools/list: ${bridged}`);
     assert.deepEqual(await webMcp.frameLocator("#app").locator("body").evaluate(() => window.__webMcpCalls), []);
     await webMcp.close();
-    console.log("BROWSER APP CHECKS PASSED (Chromium, CSP, exports, fullscreen, context sync, messages, focus, capabilities, WebMCP off)");
+
+    // ext-apps 2.2 viewState: toggles save via ui/set-view-state, reload
+    // restores matching view options, readOnly hosts restore without saving,
+    // and switching to another view clears the saved state.
+    {
+      const covPayload = {
+        view: "coverage", subset: "articles", filters: { country: "Togo" }, total_matches: 3, source_field: "newspaper",
+        rows: [{ source: "Outlet", year: "2000", total: 3, fulltext: 2, embedded: 1, scored: 3 }],
+      };
+      const vp = await browser.newPage();
+      await vp.goto(`${url}?viewState=1`);
+      await vp.waitForFunction(() => window.host?.ready);
+      const vv = vp.frameLocator("#app");
+      await vp.evaluate((p) => window.host.payload(p), covPayload);
+      await vv.locator("h1").waitFor();
+      assert.equal(await vp.evaluate(() => window.host.viewStates.length), 0, "initial render with empty options should not save");
+      await vv.locator("#act-metric").click();
+      await vp.waitForFunction(() => window.host.viewStates.length === 1);
+      const saved = await vp.evaluate(() => window.host.viewStates[0]);
+      assert.deepEqual(saved, { version: 1, view: "coverage", options: { metric: "embedded" } });
+      // Navigating to another tool result clears the saved state.
+      await vp.evaluate((p) => window.host.payload(p), BASE);
+      await vp.waitForFunction(() => window.host.viewStates.length === 2);
+      assert.equal(await vp.evaluate(() => window.host.viewStates[1]), null);
+      // Reloading with saved state on a readOnly host restores options without saving.
+      await vp.goto(`${url}?viewState=1&viewStateReadOnly=1&savedState=${encodeURIComponent(JSON.stringify(saved))}`);
+      await vp.waitForFunction(() => window.host?.ready);
+      await vp.evaluate((p) => window.host.payload(p), covPayload);
+      await vv.locator("h1").waitFor();
+      await flushFramesIn(vv);
+      assert.ok((await vv.locator("#root").textContent()).includes("embedded"), "saved viewState metric should be restored on reload");
+      await vv.locator("#act-metric").click();
+      await flushFramesIn(vv);
+      assert.equal(await vp.evaluate(() => window.host.viewStates.length), 0, "readOnly viewState host must not receive saves");
+      await vp.close();
+    }
+    console.log("BROWSER APP CHECKS PASSED (Chromium, CSP, exports, fullscreen, context sync, view state, messages, focus, capabilities, WebMCP off)");
   } finally {
     await browser?.close();
     await new Promise((resolve) => server.close(resolve));

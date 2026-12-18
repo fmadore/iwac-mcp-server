@@ -5,7 +5,7 @@
 // (sizes, SHA-256 digests, frontmatter and publication-limit checks), and the
 // extension serves `skills/list`, `skills/get`, `resources/directory/read` and
 // the `skill://{+path}` resource template, and declares the capability
-// (`directoryRead` included) when attached.
+// (`directoryRead` included) when passed to `McpServer`'s `extensions` option.
 //
 // One thing the SDK's own catalogue does not do is list every file: it puts one
 // entry per skill in resources/list. Hosts without SEP-2640 support (older
@@ -16,7 +16,7 @@
 // file with a title and summary. The bare `skill://<name>` URI is the skill's
 // directory, as in the SDK's catalogue.
 // Specification: https://modelcontextprotocol.io/extensions/skills/overview
-import type { McpServer, Resource } from "@modelcontextprotocol/server";
+import type { Resource } from "@modelcontextprotocol/server";
 import {
   DIRECTORY_MIME_TYPE,
   memorySkillFiles,
@@ -162,15 +162,18 @@ async function loadSkills(): Promise<SkillsExtension | undefined> {
 const skills = await loadSkills();
 
 /**
- * Serve the skill on `server`: resources, `skills/*` methods and capability.
- * Not part of the recorded registrations (tools/register.ts), because the SDK
- * wires the extension onto a real server rather than through `Server`.
+ * The Skills server extension(s) to pass to `new McpServer(info, { extensions })`.
+ * Empty when this build carries no embedded skills, so a host never negotiates
+ * the extension against an empty catalogue. Not part of the recorded
+ * registrations (tools/register.ts), because the SDK wires extensions during
+ * `McpServer` construction.
  */
-export function attachSkills(server: McpServer): void {
-  // `attach` is @experimental: its wiring may change in a minor SDK release,
-  // which is why package.json pins the SDK's minor and test/skills.test.mjs
-  // checks the whole contract end to end.
-  skills?.attach(server);
+export function skillsExtensions(): SkillsExtension[] {
+  // `extensions: [skills]` is @experimental (replaced deprecated `attach()` in
+  // SDK 2.6.0): its wiring may change in a minor SDK release, which is why
+  // package.json pins the SDK's minor and test/skills.test.mjs checks the whole
+  // contract end to end.
+  return skills ? [skills] : [];
 }
 
 /** One skill file as MCP resource contents, keyed `<skill>/<path>` like the

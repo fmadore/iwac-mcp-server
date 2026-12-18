@@ -61,33 +61,40 @@ const UI_CACHE_HINT = { ttlMs: 3_600_000, cacheScope: "private" } as const;
  */
 export const WIDE_UI_URI = "ui://iwac/charts-wide.html";
 
+/** Display modes every IWAC chart view supports. Picture-in-picture is left
+ * out on purpose: a heatmap or a reader page needs width. Declared on the UI
+ * resource (ext-apps 2.2) and mirrored in `charts.ts` for older hosts. */
+export const AVAILABLE_DISPLAY_MODES = ["inline", "fullscreen"] as const;
+
 /** `_meta` block a tool spreads in to declare its UI. */
 export const CHARTS_UI_META = { ui: { resourceUri: CHARTS_UI_URI } };
 export const WIDE_UI_META = { ui: { resourceUri: WIDE_UI_URI } };
 
 /**
- * `_meta` for the one tool that opens IWAC without a prompt. Claude lists a
- * tool marked this way on its Artifacts page, where people can pin it to the
- * sidebar; opening it starts a conversation with the view already running.
- * The key is the OpenAI MCP extensions' `openai/ui`, which Claude reads as
- * well. Claude's conditions: `_meta.ui.resourceUri` is set, the tool is
- * visible to the model, every input is optional (Claude may fill optional
- * ones itself), the title is at most 60 characters, and the name has no `__`,
- * `..` or dot beside an underscore. Only remote connectors qualify, so this is
- * inert in the local extension.
+ * `_meta` for the one tool that opens IWAC without a prompt. Hosts list a
+ * tool marked this way as a launchable app (e.g. Claude's Artifacts sidebar);
+ * opening it starts a conversation with the view already running.
+ * Declares both the standard MCP Apps `_meta.ui.entrypoints` (ext-apps 2.2)
+ * and the legacy `"openai/ui"` key so existing hosts keep discovering it.
+ * Conditions: `_meta.ui.resourceUri` is set, the tool is visible to the model,
+ * every input is optional, the title is at most 60 characters, and the name
+ * has no `__`, `..` or dot beside an underscore.
  *
  * get_collection_stats carries it: it takes no input, and its view (every
  * subset with its coverage, each a drill-down) is the natural front page.
  */
-export const ENTRY_POINT_UI_META = { ...CHARTS_UI_META, "openai/ui": { entrypoints: [{ type: "global" }] } };
+export const ENTRY_POINT_UI_META = {
+  ui: { ...CHARTS_UI_META.ui, entrypoints: [{ type: "global" }] },
+  "openai/ui": { entrypoints: [{ type: "global" }] },
+};
 
 /**
- * `_meta.ui` for a resource's content item. Claude ignores the `resources/list`
- * entry's `_meta.ui` once the content item carries one, so everything lives
- * here: the frame preference, the per-connector sandbox host over HTTP (see
- * uiDomain.ts) and, for the wide view, Claude's `preferredDisplayMode`, an
- * extension outside the spec that other hosts ignore and Claude treats as a
- * one-time hint after the tool succeeds, never as a forced switch.
+ * `_meta.ui` for a resource's content item. Hosts read `resources/read`
+ * content metadata before falling back to `resources/list`, so everything
+ * lives here: the frame preference, supported display modes (ext-apps 2.2),
+ * the per-connector sandbox host over HTTP (see uiDomain.ts) and, for the wide
+ * view, `preferredDisplayMode: "fullscreen"` (standardised in ext-apps 2.2;
+ * a one-time hint the host may ignore).
  */
 export function uiContentMeta(options: { wide?: boolean } = {}): { ui: Record<string, unknown> } {
   const domain = currentUiDomain();
@@ -97,6 +104,7 @@ export function uiContentMeta(options: { wide?: boolean } = {}): { ui: Record<st
       // background, so ask explicitly for the host's frame rather than
       // rendering as loose ink on the conversation.
       prefersBorder: true,
+      availableDisplayModes: [...AVAILABLE_DISPLAY_MODES],
       ...(domain ? { domain } : {}),
       ...(options.wide ? { preferredDisplayMode: "fullscreen" } : {}),
     },
@@ -125,7 +133,13 @@ export function registerAppResources(server: Server): void {
   server.registerResource(
     "iwac-charts",
     CHARTS_UI_URI,
-    { title: "IWAC charts", description, mimeType: UI_MIME_TYPE, cacheHint: UI_CACHE_HINT, _meta: { ui: { prefersBorder: true } } },
+    {
+      title: "IWAC charts",
+      description,
+      mimeType: UI_MIME_TYPE,
+      cacheHint: UI_CACHE_HINT,
+      _meta: { ui: { prefersBorder: true, availableDisplayModes: [...AVAILABLE_DISPLAY_MODES] } },
+    },
     async () => ({ contents: [{ uri: CHARTS_UI_URI, mimeType: UI_MIME_TYPE, text: html, _meta: uiContentMeta() }] }),
   );
   server.registerResource(
@@ -133,10 +147,16 @@ export function registerAppResources(server: Server): void {
     WIDE_UI_URI,
     {
       title: "IWAC charts (full screen)",
-      description: `${description} This copy asks Claude to open full screen, for views that need the width.`,
+      description: `${description} This copy asks the host to open full screen, for views that need the width.`,
       mimeType: UI_MIME_TYPE,
       cacheHint: UI_CACHE_HINT,
-      _meta: { ui: { prefersBorder: true } },
+      _meta: {
+        ui: {
+          prefersBorder: true,
+          availableDisplayModes: [...AVAILABLE_DISPLAY_MODES],
+          preferredDisplayMode: "fullscreen",
+        },
+      },
     },
     async () => ({
       contents: [{ uri: WIDE_UI_URI, mimeType: UI_MIME_TYPE, text: html, _meta: uiContentMeta({ wide: true }) }],
