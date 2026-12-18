@@ -19,6 +19,8 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    assignees:
+      - fmadore
     groups:
       # @duckdb/node-api and the four platform bindings must move in lockstep:
       # the native ABI has to match, and scripts/install-duckdb-bindings.mjs
@@ -44,6 +46,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    assignees:
+      - fmadore
     groups:
       actions:
         patterns:
@@ -54,6 +58,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    assignees:
+      - fmadore
     ignore:
       - dependency-name: node
         update-types: ["version-update:semver-major"]
