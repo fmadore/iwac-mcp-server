@@ -6,6 +6,19 @@ full notes, which are also its GitHub Release body, live in
 Git history and on the [releases page](https://github.com/fmadore/iwac-mcp-server/releases).
 [docs/decisions.md](docs/decisions.md) records the decisions in force.
 
+## 6.9.0 (2026-12-18)
+
+MCP TypeScript SDK 2.6.0 (`@modelcontextprotocol/node` 2.1.3) and `ext-apps`
+2.2.0. `SkillsExtension` moves from deprecated `attach()` to `McpServer`'s
+`extensions` option; UI resources declare `_meta.ui.availableDisplayModes` and
+`preferredDisplayMode` in both `resources/list` and `resources/read`;
+`get_collection_stats` adds standard `_meta.ui.entrypoints` alongside
+`"openai/ui"`; and chart views persist and restore view-local toggles via
+`ui/set-view-state` / `hostContext.viewState`. Transitive `semver` moves to
+7.8.6 (GHSA-rfgr-cjwv-66j6) and the runtime Docker image prunes inlined
+`@opentelemetry`. Tools, arguments and results are unchanged.
+[Notes](docs/releases/v6.9.0.md).
+
 ## 6.8.0 (2026-12-16)
 
 Every result's `url` follows islam.zmo.de's new addresses (IWAC-SEO 1.9.0):
