@@ -4,7 +4,7 @@
 // invents or drops terms. fast-check generates the inputs a hand-written case
 // list forgets: transliteration marks, mixed normalization, the dotted capital I.
 import { describe, it } from "node:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { extractMatchingTocEntries, foldText, keywordExcerpts, keywordTerms } from "../src/tools/_shared.js";
 
