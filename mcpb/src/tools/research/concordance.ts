@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { codePointBoundary, foldText } from "../shared/text.js";
+import { foldKey, foldText, termMatcher } from "../shared/fold.js";
+import { codePointBoundary } from "../shared/text.js";
 
 export interface ConcordanceContext {
   term: string;
@@ -25,17 +26,15 @@ export function concordanceContexts(source: string, terms: string[], sourceField
   let matchCount = 0;
   for (const raw of terms) {
     const term = raw.trim();
-    const needle = foldText(term);
-    if (!needle || seen.has(needle)) continue;
-    seen.add(needle);
-    let position = 0;
+    const key = foldKey(term);
+    const matcher = termMatcher(term, haystack);
+    if (!matcher || seen.has(key)) continue;
+    seen.add(key);
     let coveredUntil = -1;
     let matched = false;
-    while (position <= haystack.length - needle.length) {
-      const start = haystack.indexOf(needle, position);
-      if (start < 0) break;
-      const end = start + needle.length;
-      position = end;
+    for (const found of haystack.matchAll(matcher)) {
+      const start = found.index;
+      const end = start + found[0].length;
       matchCount++;
       matched = true;
       // A future fold that expands characters must never slice the source at

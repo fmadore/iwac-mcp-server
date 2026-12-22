@@ -21,9 +21,7 @@ import {
   colsFor,
   continueMessage,
   errorResult,
-  escapeLike,
   FAST_TEXT_COLS,
-  foldedLike,
   HAS_HEAVY_TEXT,
   isIwacItemUrl,
   keywordTerms,
@@ -35,6 +33,7 @@ import {
   resolveIdentifier,
   resolveLimit,
   structuredResult,
+  substringMatch,
   TEXT_COLS,
   TITLE_COL,
   toolMeta,
@@ -90,8 +89,9 @@ export function tokenizedWhere(
   const tokens = tokenize(queryStr);
   if (!tokens.length) return false;
   for (const token of tokens) {
-    where.push(`(${present.map((c) => foldedLike(q(c))).join(" OR ")})`);
-    for (let i = 0; i < present.length; i++) params.push(`%${escapeLike(token)}%`);
+    const match = substringMatch(token);
+    where.push(`(${present.map((c) => match.sql(q(c))).join(" OR ")})`);
+    for (let i = 0; i < present.length; i++) params.push(match.param);
   }
   return true;
 }

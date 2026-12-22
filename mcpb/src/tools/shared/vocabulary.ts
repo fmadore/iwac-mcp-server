@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { foldText } from "./text.js";
+import { foldKey } from "./fold.js";
 
 // -----------------------------------------------------------------------------
 // Closed-vocabulary filter validation
@@ -100,7 +100,7 @@ export interface EnumValidation<T extends string = string> {
  * canonical spelling on a match (so the SQL filter uses the dataset's exact
  * value), an `{error, valid_values}` payload on a miss, or an empty object when
  * no value was supplied (the filter is simply skipped). Folding mirrors the
- * SQL-side strip_accents(lower()) via foldText, so `cote d'ivoire` ≡ `Côte d'Ivoire`.
+ * SQL-side foldSql via foldKey, so `cote d'ivoire` ≡ `Côte d'Ivoire`.
  */
 export function validateEnum<T extends string>(
   value: string | undefined,
@@ -108,8 +108,8 @@ export function validateEnum<T extends string>(
   field: string,
 ): EnumValidation<T> {
   if (value === undefined || value.trim() === "") return {};
-  const folded = foldText(value).trim();
-  const match = vocab.find((v) => foldText(v).trim() === folded);
+  const folded = foldKey(value);
+  const match = vocab.find((v) => foldKey(v) === folded);
   if (match) return { canonical: match };
   return { err: { error: `Invalid ${field}: ${value}`, valid_values: [...vocab] } };
 }

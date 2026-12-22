@@ -2,6 +2,7 @@ import { chartResult } from "../shared/chartResults.js";
 import { z } from "zod";
 import { ensureView, q, query, queryOne, viewName, viewGeneration } from "../../db.js";
 import type { Subset } from "../../config.js";
+import { foldSql } from "../shared/fold.js";
 import { CHARTS_UI_META, VIEW } from "../appUi.js";
 import { COUNTRIES, errorResult, rowsToMap, toolMeta, validateEnum, type Server } from "../_shared.js";
 import { AGG_SUBSETS, aggregateFilters, explode, filterInputs, withScope } from "./shared.js";
@@ -78,7 +79,7 @@ export function registerPlacesTools(server: Server): void {
         // not exist, and drop anything that does not parse to two finite numbers.
         const coordJoin = geocoded
           ? `LEFT JOIN (
-               SELECT strip_accents(lower(trim(${q("Titre")}))) AS key,
+               SELECT ${foldSql(q("Titre"))} AS key,
                       TRY_CAST(trim(str_split(${q("Coordonnées")}, ',')[1]) AS DOUBLE) AS lat,
                       TRY_CAST(trim(str_split(${q("Coordonnées")}, ',')[2]) AS DOUBLE) AS lng
                FROM ${viewName("index")}
@@ -86,13 +87,13 @@ export function registerPlacesTools(server: Server): void {
                  AND ${q("Type")} = 'Lieux'
                  AND TRY_CAST(trim(str_split(${q("Coordonnées")}, ',')[1]) AS DOUBLE) BETWEEN -90 AND 90
                  AND TRY_CAST(trim(str_split(${q("Coordonnées")}, ',')[2]) AS DOUBLE) BETWEEN -180 AND 180
-               QUALIFY ROW_NUMBER() OVER (PARTITION BY strip_accents(lower(trim(${q("Titre")}))) ORDER BY "o:id") = 1
+               QUALIFY ROW_NUMBER() OVER (PARTITION BY ${foldSql(q("Titre"))} ORDER BY "o:id") = 1
              ) g ON g.key = v.key`
           : "";
 
         const rows = await query(
           `WITH v AS (
-             SELECT "o:id" AS id, trim(raw) AS place, strip_accents(lower(trim(raw))) AS key
+             SELECT "o:id" AS id, trim(raw) AS place, ${foldSql("raw")} AS key
              FROM (SELECT "o:id", ${explode("spatial")} FROM ${viewName(subset)} ${whereSql})
              WHERE NULLIF(trim(raw), '') IS NOT NULL
            )

@@ -279,6 +279,10 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
     { expr: "provenance", views: ["detail"] },
     { expr: ABSTRACT_SNIPPET_EXPR, alias: "abstract_snippet", requires: ["abstract"], views: ["summary"] },
     { expr: "abstract", alias: "abstract", requires: ["abstract"], views: ["detail", "fetch"], body: true, searchable: true },
+    // The English abstract, on 502 of 1,241 references: searched, never
+    // returned, like the English half of the bilingual summaries. Without it
+    // an English keyword missed French-abstract references that match it.
+    { expr: "abstract_en", views: [], searchable: true },
   ],
 
   documents: [

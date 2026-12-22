@@ -1,5 +1,6 @@
 import { query, queryScalarSingle, viewName, type Bindable, type Row } from "../../db.js";
 import type { Subset } from "../../config.js";
+import { foldSql } from "./fold.js";
 import { type ResolvedLimit, limitWarning } from "./limits.js";
 
 // -----------------------------------------------------------------------------
@@ -132,7 +133,7 @@ export async function nearMissValues(
   const values = pipeJoined
     ? `SELECT DISTINCT trim(unnest(str_split(coalesce(${col}, ''), '|'))) AS value FROM ${viewName(subset)}`
     : `SELECT DISTINCT trim(${col}) AS value FROM ${viewName(subset)}`;
-  const score = "jaro_winkler_similarity(strip_accents(lower(value)), strip_accents(lower(?)))";
+  const score = `jaro_winkler_similarity(${foldSql("value")}, ${foldSql("?")})`;
   const rows = await query(
     `SELECT value FROM (${values}) WHERE value <> '' AND ${score} >= 0.85 ORDER BY ${score} DESC, value LIMIT 5`,
     [value.trim(), value.trim()],
