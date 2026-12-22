@@ -6,7 +6,7 @@ full notes, which are also its GitHub Release body, live in
 Git history and on the [releases page](https://github.com/fmadore/iwac-mcp-server/releases).
 [docs/decisions.md](docs/decisions.md) records the decisions in force.
 
-## Unreleased
+## 6.10.0 (2026-12-22)
 
 **Search.** `l'islam` and `l’islam`, `cœur` and `coeur` are now one spelling, in
 keywords, filters, excerpts, vocabularies and place names; “ ” and « » quote a
@@ -34,8 +34,7 @@ stay in view; a comparison's yearly shares get a chart each on a narrow page.
 Empty years keep their place on the axis. Each chart is one Tab stop with arrow
 keys inside, and focus survives a redraw. Rankings use one hue; comparisons
 have a legend. CSV files keep negative numbers numeric, and SVG files are valid
-XML.
-
+XML. [Notes](docs/releases/v6.10.0.md).
 
 ## 6.9.0 (2026-12-18)
 
