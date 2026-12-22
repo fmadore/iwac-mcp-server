@@ -18,7 +18,7 @@ const { values } = parseArgs({
 });
 if (!values.input || !values.output)
   throw new Error(
-    "Usage: node scripts/reprint-candidates.mjs --input shard.parquet --output candidates.json [--threshold .85 --max-items 2000 --max-pairs 10000]",
+    "Usage: node scripts/reprint-candidates.mjs --input shard.parquet --output candidates.json [--threshold .97 --max-items 2000 --max-pairs 10000]",
   );
 const threshold = Number(values.threshold),
   maxItems = Number(values["max-items"]),

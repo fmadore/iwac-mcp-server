@@ -38,8 +38,8 @@ Because reports are date-stamped and location-specific, the collection also supp
 ## Ways into the data (recommend 2-3, matched to the question)
 
 - **Keyword search** (French concept terms for press/publications; French and English title/abstract terms for scholarship) across titles, full OCR text and AI abstracts. Articles and documents carry a French **and** an English AI abstract and both are searched, so an English term can reach a French item through its summary — responses still return only the French one.
-- **Curated themes** — 214 subject tags (Hadj, Laïcité, Ramadan, Éducation islamique…) for precise, pre-classified slices.
-- **People, organisations, places** — find the canonical name among the 5,000 index records, then pull every article that mentions it.
+- **Curated themes** — 408 subject tags (Hadj, Laïcité, Ramadan, Éducation islamique…) for precise, pre-classified slices.
+- **People, organisations, places** — find the canonical name among the 7,400 index records, then pull every article that mentions it.
 - **Conceptual (semantic) search** in any language, when keywords would miss paraphrases — "Islamic education reform" also surfaces madrasa-modernisation pieces.
 - **Tone and framing** — almost every article carries AI sentiment labels (polarity, centrality, subjectivity): about three-quarters from a panel of six independent models, the newest quarter so far from one, so you can also ask how far the models agree before trusting a reading. They agree on tone for under a third of the corpus, which is itself worth knowing.
 - **Trends over time** — chart how coverage of a topic rose and fell year by year (per country or outlet), directly, without leafing through the articles themselves.

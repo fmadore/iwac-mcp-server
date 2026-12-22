@@ -1,7 +1,8 @@
 // Evaluate an explicitly configured provider against researcher-authored judgments.
 // judgments: [{query, subset:"articles", relevant_ids:["101", "articles:102"]}]
-import { parseArgs } from "node:util";
 import { readFile, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 const { values } = parseArgs({

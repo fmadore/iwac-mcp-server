@@ -5,7 +5,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertFreshBuild } from "./_harness.mjs";
+import { assertFreshBuild, hermeticEnv } from "./_harness.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -20,7 +20,7 @@ export async function withFixtureScope(run) {
         args: [path.join(root, "server", "index.js")],
         stderr,
         env: {
-          ...process.env,
+          ...hermeticEnv(),
           IWAC_CACHE_DIR: path.isAbsolute(cacheDir) ? cacheDir : path.join(root, "test", cacheDir),
           IWAC_OFFLINE: "1",
           IWAC_SEMANTIC_SEARCH_ENABLED: "false",

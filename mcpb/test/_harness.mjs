@@ -2,6 +2,7 @@
 // (test/fixture-server.test.mjs — hermetic; smoke-test.mjs — live dataset).
 // Previously each kept its own ~50-line copy of call()/fail() that had quietly
 // diverged; the shared version takes the differences as options.
+import net from "node:net";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -214,4 +215,32 @@ export function checkManifestParity(fail, manifest, registeredNames) {
     const optional = n.startsWith("semantic_search_");
     if (!registeredNames.has(n) && !optional) fail(`manifest.json advertises ${n} but the server does not register it`);
   }
+}
+
+/**
+ * This process's environment without the settings that change the server under
+ * test (IWAC_*, a Hub token, PORT): a developer's own IWAC_PRIVATE_DATASET or
+ * tool profile must not decide whether a hermetic test passes.
+ */
+export function hermeticEnv() {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !/^(IWAC_|HF_TOKEN$|HF_HUB_|PORT$)/.test(key)),
+  );
+}
+
+/** Ports nothing is listening on, so two checkouts can test at the same time. */
+export async function freePorts(count) {
+  const servers = await Promise.all(
+    Array.from(
+      { length: count },
+      () =>
+        new Promise((resolve, reject) => {
+          const server = net.createServer().on("error", reject);
+          server.listen(0, "127.0.0.1", () => resolve(server));
+        }),
+    ),
+  );
+  const ports = servers.map((server) => server.address().port);
+  await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))));
+  return ports;
 }

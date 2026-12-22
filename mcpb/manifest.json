@@ -159,7 +159,7 @@
     },
     {
       "name": "semantic_search_publications",
-      "description": "Semantic similarity search over publication tables of contents (~40% of issues), in any language. Runs locally; no API key."
+      "description": "Semantic similarity search over publication tables of contents (~79% of issues), in any language. Runs locally; no API key."
     },
     {
       "name": "search_references",

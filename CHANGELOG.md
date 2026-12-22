@@ -6,6 +6,28 @@ full notes, which are also its GitHub Release body, live in
 Git history and on the [releases page](https://github.com/fmadore/iwac-mcp-server/releases).
 [docs/decisions.md](docs/decisions.md) records the decisions in force.
 
+## Unreleased
+
+**Search.** `l'islam` and `l’islam`, `cœur` and `coeur` are now one spelling, in
+keywords, filters, excerpts, vocabularies and place names; “ ” and « » quote a
+phrase like `"`. Counts for a word with an apostrophe or œ rise accordingly.
+References are also searched by their English abstract, and a keyword that holds
+no search term is refused everywhere.
+
+**Answers that say what they leave out.** Every capped `top_n` or `limit`, every
+empty selection (with close stored values), every withheld full text and every
+month bound a reference cannot honour is stated in `note`. Monthly series by
+group fold their tail instead of overflowing the context, and
+`get_semantic_map(color_by="subject")` gives an item one tag. `fetch` answers
+`unavailable`, not `not_found`, when a category failed to load.
+`get_topic_distribution` accepts `publications`. `explore_corpus` refuses
+`comparison` outside `compare` and `link` outside the export modes.
+
+**Downloads.** Any failed refresh serves the complete cached copy; transfers
+time out on 60 s of silence instead of 15 minutes in all, and resume; a second
+client waits for the first one's download.
+
+
 ## 6.9.0 (2026-12-18)
 
 MCP TypeScript SDK 2.6.0 (`@modelcontextprotocol/node` 2.1.3) and `ext-apps`

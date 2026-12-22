@@ -83,17 +83,17 @@ Newspaper-level statistics.
 - Returns newspaper names, article counts, date ranges
 
 ### list_subjects
-List the 214 curated subject terms sorted by frequency.
+List the 408 curated subject terms sorted by frequency.
 - `limit` (default 50, max 200), `offset`
 - Returns id, title, description, frequency, url
 
 ### list_locations
-List the 683 geographic locations from the index, ranked by frequency.
+List the 1,643 geographic locations from the index, ranked by frequency.
 - `country` (optional, exact name) — selects places **mentioned in records from that country, not located there** (so Beninese sources surface La Mecque, Côte d'Ivoire, etc.); `frequency` is the entry's collection-wide total, not a per-country count. The response adds a `note` restating this. Nigeria returns only the few entries its academic references and audiovisual records mention (index frequency counts articles, publications, references and audiovisual).
 - `limit` (default 50, max 200), `offset`
 
 ### list_persons
-List the 2,833 persons from the index, ranked by frequency.
+List the 3,729 persons from the index, ranked by frequency.
 - `country` (optional, exact name) — selects persons **mentioned in records from that country** (same mentioned-in semantics as list_locations; `frequency` is collection-wide).
 - `limit` (default 50, max 200), `offset`
 
@@ -128,11 +128,11 @@ Semantic similarity over article title + full text, embedded with EmbeddingGemma
 - Complement to keyword search for conceptual queries ("Islamic education reform" finds madrasa modernization, Franco-Arabic schooling…). Not a replacement.
 
 ### search_index
-Search the ~5,000 authority records by name.
+Search the ~7,400 authority records by name.
 - `keyword`: matched against the entry title (accent-insensitive), or an identifier — a Wikidata QID, ORCID iD or OpenAlex author id (`A…`), bare or as a URL — which finds the one record that carries it
 - `index_type` (optional): exact type, **validated** (accents optional) — Personnes | Lieux | Organisations | Événements | Sujets | Notices d'autorité; an unrecognised value errors with `valid_values`
 - `limit` (default 20, max 100), `offset`
-- Returns: id, title, type, description, frequency, first_occurrence, last_occurrence, countries, url, and `same_as` where curated: the entry's Wikidata, ORCID and OpenAlex URLs (Wikidata on ~2,900 of ~6,500 entries; ORCID ~120 and OpenAlex ~220, persons only, mostly scholars). An ORCID/OpenAlex id identifies the authority record, not every press item linked to it: a homonym in the press can be linked to a scholar's record, so check before attributing a mention to the scholar.
+- Returns: id, title, type, description, frequency, first_occurrence, last_occurrence, countries, url, and `same_as` where curated: the entry's Wikidata, ORCID and OpenAlex URLs (Wikidata on ~3,400 of ~7,400 entries; ORCID ~210 and OpenAlex ~400, persons only, mostly scholars). An ORCID/OpenAlex id identifies the authority record, not every press item linked to it: a homonym in the press can be linked to a scholar's record, so check before attributing a mention to the scholar.
 
 ### search_by_sentiment
 Filter articles by **`claude-haiku-5-5`** sentiment labels (exact match, accents optional; the default model since server 6.0.0, `gpt-5-6-luna` before). One model's reading, not a consensus — say so when reporting, and use `get_sentiment_distribution(model="all")` to see how far the other five agree.
@@ -153,17 +153,17 @@ Search the 1,501 Islamic publications (mostly complete periodical issues; OCR is
 - `date_from` / `date_to` (optional): years (YYYY)
 - `hijri_month` / `hijri_year` (optional) *(v1.3.0+)*: same semantics as on `search_articles`, but only ~83% of issues carry a complete date (many are `YYYY-MM` or a `1981-04/1981-06` range), so a lunar filter reaches a smaller share here — say so if the count carries an argument
 - `limit` (default 20, max 100), `offset`
-- Returns: id, title, newspaper, country, date, language, subject, nb_pages, url — plus `matching_toc_entries` when the keyword hits an issue's table of contents (603/1,501 issues have one; see `semantic_search_publications` below for series coverage)
+- Returns: id, title, newspaper, country, date, language, subject, nb_pages, url — plus `matching_toc_entries` when the keyword hits an issue's table of contents (1,183/1,501 issues have one; see `semantic_search_publications` below for series coverage)
 
 ### search_references
-Search the 864 academic references. The records are multilingual: search title/abstract keywords in French and English when relevant. Metadata/filter values such as `reference_type` and `language` use French labels.
-- `keyword` (optional): every word must occur in the title + abstract; quote a phrase to match it as written. Try French and English concept terms when searching abstracts. A DOI, Wikidata QID or OpenAlex work id (`W…`), bare or as a URL, looks that reference up instead.
+Search the 1,241 academic references. The records are multilingual: search title/abstract keywords in French and English when relevant. Metadata/filter values such as `reference_type` and `language` use French labels.
+- `keyword` (optional): every word must occur in the title + abstract (French or English, where the record has both); quote a phrase to match it as written. Try French and English concept terms when searching abstracts. A DOI, Wikidata QID or OpenAlex work id (`W…`), bare or as a URL, looks that reference up instead.
 - `author` (optional)
-- `reference_type` (optional), substring match. Values: Article de revue (298) | Chapitre de livre (246) | Livre (101) | Mémoire de maitrise (62) | Rapport (49) | Thèse de doctorat (42) | Communication scientifique | Compte rendu de livre | Article d'encyclopédie | Mémoire de licence | Article de blog | Working paper. Use the full label — "Livre" alone also matches "Chapitre de livre" and "Compte rendu de livre".
-- `subject` (optional): sparse, ~27% tagged
+- `reference_type` (optional), substring match. Values: Article de revue (455) | Chapitre de livre (327) | Livre (159) | Rapport (105) | Mémoire de maitrise (70) | Thèse de doctorat (52) | Communication scientifique | Compte rendu de livre | Article d'encyclopédie | Mémoire de licence | Article de blog | Working paper. Use the full label — "Livre" alone also matches "Chapitre de livre" and "Compte rendu de livre".
+- `subject` (optional): sparse, ~37% tagged
 - `country` (optional, exact name; Nigeria valid here)
 - `language` (optional): Français | Anglais
-- `date_from` / `date_to` (optional): years
+- `date_from` / `date_to` (optional): applied by year, which is all most references give; a month or day is accepted but only its year filters, and a `note` says so
 - `limit` (default 20, max 100), `offset`
 - Returns summary + `abstract_snippet` (320 chars) + doi — full abstract via `get_reference`
 
@@ -206,9 +206,9 @@ The 30 fieldwork photographs (mosques, radio stations, schools, signage, street 
 - `query` (describe the visual content, any language), `country` (optional), `limit` (default 10, max 30)
 
 ### semantic_search_publications *(on by default: local EmbeddingGemma 2, no API key)*
-Semantic similarity over publication **tables of contents**. TOC coverage (verified October 2026): **603/1,501 issues (~40%)**, all embedded: **complete for Islam Hebdo (122) and 21 smaller series** (Le Rendez-Vous 78, Plume Libre 49, L'Appel 48, Alif 32, La Preuve 28, An-Nasr Trimestriel 16, Le CERFIste 13, Al-Azan 13, ASSALAM 11, Al Mawadda 11, L'Autre Regard 11, …), **130 of Islam Info's 695**, and **none of An-Nasr Vendredi (318)**, Al Minbar (12) and two single-issue series. Each row shows the first 600 characters of the issue's table of contents.
+Semantic similarity over publication **tables of contents**. TOC coverage (verified December 2026): **1,183/1,501 issues (~79%)**, all embedded: **complete for 24 of the 25 series**, Islam Info (695) and Islam Hebdo (122) included, and **none for An-Nasr Vendredi (318)**. Each row shows the first 600 characters of the issue's table of contents.
 - `query` (natural language, any language), `country` (optional), `limit` (default 10, max 50)
-- Good for conceptual discovery inside the covered issues; for An-Nasr Vendredi and most of Islam Info, fall back to `search_publications` keyword + subject.
+- Good for conceptual discovery inside the covered issues; for An-Nasr Vendredi, fall back to `search_publications` keyword + subject.
 
 ---
 
@@ -224,7 +224,7 @@ Full article detail.
 ### get_reference
 Full bibliographic record for one academic reference.
 - `reference_id` (int)
-- Returns the complete abstract (51% have one), subjects, DOI, external_url, `same_as` (Wikidata URL for nearly all, OpenAlex work URL for ~45%), host-work details (book_title, volume, issue, pages), language, country
+- Returns the complete abstract (59% have one), subjects, DOI, external_url, `same_as` (Wikidata URL for nearly all, OpenAlex work URL for ~45%), host-work details (book_title, volume, issue, pages), language, country
 
 ### get_publication_fulltext
 OCR text of one publication. Two modes:
@@ -271,13 +271,13 @@ Counts of matching items per year (or month) — one call replaces paging throug
 - `calendar` (optional, validated) *(v1.3.0+)*: gregorian (default) | hijri
 - `keyword` (optional): every word over the subset's text fields, quoted phrases as written (same rule as the subset's search tool; `keyword_mode: "literal"` for one exact substring)
 - `country` / `newspaper` / `subject` / `date_from` / `date_to` (optional): same semantics as the subset's search tool
-- `group_by` (optional, validated): country | newspaper — returns `distribution_by_group` (one map per group) instead of `distribution`
+- `group_by` (optional, validated): country | newspaper — returns `distribution_by_group` (one map per group) instead of `distribution`. When that would be too long to return (months by newspaper), the largest groups come whole and the rest are summed under `(other groups)`; the chart keeps them all and `note` says so
 - Returns `total_matches`, `dated_count`, `undated_count` (undated items are counted, never silently dropped), and the `distribution` map sorted by year
 - **Tip:** `get_temporal_distribution(keyword="hadj", group_by="country")` charts six decades of hajj coverage per country in a single ~1k-token call.
 
 #### The Islamic calendar *(v1.3.0+)*
 
-**Reach for `granularity="lunar_month"` for any observance question.** It pools every year into the twelve lunar months, and it is the only bucket a Gregorian axis structurally cannot produce: the Hijri year drifts ~11 days annually, so across 1961–2025 each observance smears over all twelve Gregorian months and disappears. Measured over the 13,261 fully-dated articles, the collection's rhythm is unmistakable — **Ramadan +74 %, Dhu al-Hijja +68 %** (hajj and Tabaski), **Shawwal +42 %** (Korité, 1 Shawwal) against an even split, with the six ordinary months 24–32 % below it. **Rabi' I is flat (−5 %)**, so Maouloud is *not* treated as a news event the way the others are — a finding in its own right.
+**Reach for `granularity="lunar_month"` for any observance question.** It pools every year into the twelve lunar months, and it is the only bucket a Gregorian axis structurally cannot produce: the Hijri year drifts ~11 days annually, so across 1961–2025 each observance smears over all twelve Gregorian months and disappears. Measured over the 16,579 fully-dated articles, the collection's rhythm is unmistakable — **Ramadan +73 %, Dhu al-Hijja +68 %** (hajj and Tabaski), **Shawwal +42 %** (Korité, 1 Shawwal) against an even split, with the six ordinary months 25–29 % below it. **Rabi' I is flat (−7 %)**, so Maouloud is *not* treated as a news event the way the others are — a finding in its own right.
 
 - `lunar_month` implies `calendar="hijri"`; you do not have to pass both (and `lunar_month` + `calendar="gregorian"` is refused as incoherent).
 - `calendar="hijri"` with `granularity="year"` or `"month"` gives a Hijri *time series* instead (`1440`, `1440-09`).
@@ -326,7 +326,7 @@ models does not establish historical truth or calibrated confidence.
 
 ### get_topic_distribution *(v0.13.0)*
 How a set spreads across the 30 precomputed LDA topics (16,611 of 16,715 articles are classified), each labelled by its top terms. Topics were assigned offline over the full text, so they describe what a piece is **about** rather than which words it contains — the fastest way to map an unfamiliar corpus without keyword guessing.
-- `subset` (optional): articles (default) | references (references have their own 33-topic model)
+- `subset` (optional): articles (default) | publications | references (each has its own topic model, so compare topics within a subset, never across)
 - filter block; `min_prob` (0-1; mean assignment probability is 0.34, so 0.5 is already strong); `over_time` (adds the time dimension); `top_n` (bands in `over_time`, default 8)
 - Returns `topics` (label, count, `avg_prob`) sorted by count, and `classified` vs `total_matches` — unclassified items are disclosed, not hidden
 - `over_time` returns `trend_by_topic` (per band: `total`, `first`, `last`, `peak_year`, `peak_count`, `median_year`) plus the overall `span`. That is the trend **summarised**; the full per-year series goes to the chart, not to you. `median_year` is the year by which half the band's coverage had appeared, which is what separates a topic that faded from one that is new. For an actual year-by-year table, call `get_temporal_distribution` with a `subject` or `keyword` filter.
@@ -351,7 +351,7 @@ How often the top values of a field appear on the **same** item — what X gets 
 Places named by a set, joined to the index's authority records so each carries coordinates where the index has them. Use this rather than `get_field_distribution(field="spatial")` when the question is geographic.
 - `subset` (optional); filter block; `top_n` (default 60, max 200)
 - Returns `places` (with lat/lng), `items_by_country`, and `ungeocoded` — places named but never geocoded, listed with counts rather than dropped
-- **Only `Lieux` index entries carry coordinates** (555 of 683). Persons, organisations and events never will.
+- **Only `Lieux` index entries carry coordinates** (1,092 of 1,643). Persons, organisations and events never will.
 
 ### get_lexical_metrics *(v0.13.0)*
 Readability, lexical richness and length of the press text, by year, newspaper or country.
@@ -372,14 +372,14 @@ A 2-D PCA scatter of a set, projected from the stored 768-dimension embeddings. 
 - `subset` (optional); filter block; `color_by` (country | newspaper | subject | lda_topic_label | polarity — `claude-haiku-5-5`'s label); `limit` (default 300, max 2000)
 - **Read `explained_variance` before concluding anything.** Two components carry ~18% of the variance for an unfiltered article set, ~25% for a filtered one — so items drawn close together are not necessarily similar. Report it as a rough spread, not as clusters.
 - This is PCA, not UMAP: it preserves global spread rather than local neighbourhoods, and is not comparable to the semantic landscapes on islam.zmo.de.
-- **You do not receive the point coordinates.** They are chart data, because a 2-D PCA position is an artefact of this projection rather than a fact about the item, so they go to the view and you get `projected`, `explained_variance` and, with `color_by`, per-group counts in `groups`. A selection snapshot may include sampled source IDs from the map; treat these as leads, retrieve the original items with `fetch`, and read their text before attributing content. Use `search` or `get_similar_items` to investigate beyond that sample.
+- **You do not receive the point coordinates.** They are chart data, because a 2-D PCA position is an artefact of this projection rather than a fact about the item, so they go to the view and you get `projected`, `explained_variance` and, with `color_by`, per-group counts in `groups`. Under `color_by="subject"` an item counts once, under its most frequent tag in the sample. A selection snapshot may include sampled source IDs from the map; treat these as leads, retrieve the original items with `fetch`, and read their text before attributing content. Use `search` or `get_similar_items` to investigate beyond that sample.
 - Because of that the payload no longer scales with `limit`, so a large `limit` is now cheap for you and only costs the chart. `get_similar_items` remains the tool for "what is near this item".
 
 ---
 
 ## Valid Filter Values (verified against the dataset)
 
-**Validation (v0.8.0+):** `country`, `polarity`, `centrality`, and `index_type` are checked accent/case-insensitively; an invalid value returns `{error, valid_values}` (`isError`) — correct and retry. Free-text filters (`newspaper`, `subject`, `author`, `reference_type`, `language`) are **not** validated, so a typo there returns 0 rows silently — sanity-check them.
+**Validation (v0.8.0+):** `country`, `polarity`, `centrality`, and `index_type` are checked accent/case-insensitively; an invalid value returns `{error, valid_values}` (`isError`) — correct and retry. Free-text filters (`newspaper`, `subject`, `author`, `reference_type`, `language`) are **not** validated, but a search or aggregate that matches nothing returns close stored values to retry with (`did_you_mean`, or in `note`).
 
 ### Countries
 Exact names: `Benin`, `Burkina Faso`, `Côte d'Ivoire`, `Niger`, `Togo`, `Nigeria` (all six are accepted everywhere; `Nigeria` simply yields 0 press articles — a real finding, not an error). Accents are optional (`Bénin` works); partial names (`Burkina`) are invalid and now error.
@@ -396,7 +396,7 @@ Plutôt objectif (7,195) | Plutôt subjectif (3,982) | Très objectif (3,719) | 
 The same three scales exist for the other five models; reach them with `get_sentiment_distribution(model=…)`. They differ substantially: on its 12,298 articles `gpt-5-6-luna` reads 5,017 as Neutre and 425 as Très positif, Mistral 2,087 as Très positif, Gemma 7,275 as Neutre. That is why a figure has to name its model. Compare shares, not counts, with Haiku: it is measured on a larger and more recent base. Luna, Gemma and Haiku leave a subjectivity label empty only where they said `Non abordé`, so an unscored row is an abstention, not a gap.
 
 ### Index types
-Personnes (2,833) | Lieux (683) | Organisations (413) | Notices d'autorité (312) | Événements (242) | Sujets (214)
+Personnes (3,729) | Lieux (1,643) | Organisations (889) | Notices d'autorité (477) | Sujets (408) | Événements (251)
 
 ### Reference types
 See `search_references` above (12 values, with counts).

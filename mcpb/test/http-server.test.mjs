@@ -14,11 +14,11 @@ import http from "node:http";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { assertFreshBuild, createHarness, createReporter, expectedToolCount } from "./_harness.mjs";
+import { assertFreshBuild, createHarness, createReporter, expectedToolCount, freePorts, hermeticEnv } from "./_harness.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const serverJs = path.join(root, "server", "index.js");
-const PORT = 18432;
+const [PORT, WILD_PORT, PRIVATE_PORT] = await freePorts(3);
 const TOKEN = "test-token-fixture-http";
 const ALLOWED_ORIGIN = "https://trusted.example";
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -29,7 +29,7 @@ const PUBLIC_URL = "https://mcp.example.test/mcp";
 assertFreshBuild();
 
 const baseEnv = {
-  ...process.env,
+  ...hermeticEnv(),
   IWAC_CACHE_DIR: path.join(root, "test", "fixtures"),
   IWAC_OFFLINE: "1",
   IWAC_SEMANTIC_SEARCH_ENABLED: "false",
@@ -619,9 +619,9 @@ try {
 
 // --- 8. `IWAC_MCP_ALLOWED_ORIGINS=*` on the public mirror ---------------------
 {
-  const WILD_BASE = `http://127.0.0.1:${PORT + 1}`;
+  const WILD_BASE = `http://127.0.0.1:${WILD_PORT}`;
   const wild = spawn(process.execPath, [serverJs, "--http"], {
-    env: { ...baseEnv, PORT: String(PORT + 1), IWAC_MCP_BEARER_TOKEN: TOKEN, IWAC_MCP_ALLOWED_ORIGINS: "*" },
+    env: { ...baseEnv, PORT: String(WILD_PORT), IWAC_MCP_BEARER_TOKEN: TOKEN, IWAC_MCP_ALLOWED_ORIGINS: "*" },
     stdio: ["ignore", "ignore", "inherit"],
   });
   try {
@@ -656,11 +656,11 @@ try {
 // A loopback origin is a page on the VISITOR's machine, so over the private
 // mirror it must be listed like any other; a listed one still works.
 {
-  const PRIVATE_BASE = `http://127.0.0.1:${PORT + 2}`;
+  const PRIVATE_BASE = `http://127.0.0.1:${PRIVATE_PORT}`;
   const priv = spawn(process.execPath, [serverJs, "--http"], {
     env: {
       ...baseEnv,
-      PORT: String(PORT + 2),
+      PORT: String(PRIVATE_PORT),
       IWAC_MCP_BEARER_TOKEN: TOKEN,
       IWAC_PRIVATE_DATASET: "true",
       IWAC_ALLOW_PRIVATE_HTTP: "true",

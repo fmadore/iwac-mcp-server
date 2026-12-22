@@ -148,12 +148,10 @@ test("private mode reports its repository and actual OCR coverage", async () => 
   const os = await import("node:os");
   const path = await import("node:path");
   const base = await fs.mkdtemp(path.join(os.tmpdir(), "iwac-private-stats-"));
-  const previous = process.env.IWAC_PRIVATE_DATASET;
   try {
     await fs.cp(new URL("./fixtures/", import.meta.url), path.join(base, "private-full"), { recursive: true });
-    process.env.IWAC_PRIVATE_DATASET = "true";
     await withFixtureScope(async (scope) => {
-      const { client } = await scope.connect({ name: "private-stats", cacheDir: base, stderr: "ignore" });
+      const { client } = await scope.connect({ name: "private-stats", cacheDir: base, stderr: "ignore", env: { IWAC_PRIVATE_DATASET: "true" } });
       const result = await client.callTool({ name: "get_collection_stats", arguments: {} });
       const payload = result.structuredContent ?? JSON.parse(result.content.find(c => c.type === "text").text);
       equal(payload.dataset_url, "https://huggingface.co/datasets/fmadore/islam-west-africa-collection-full");
@@ -170,8 +168,6 @@ test("private mode reports its repository and actual OCR coverage", async () => 
       equal(text.includes("public dataset"), false);
     });
   } finally {
-    if (previous === undefined) delete process.env.IWAC_PRIVATE_DATASET;
-    else process.env.IWAC_PRIVATE_DATASET = previous;
     await fs.rm(base, { recursive: true, force: true });
   }
 });

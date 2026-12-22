@@ -167,7 +167,8 @@ study.
 
 Writers use an exclusive cache-directory lock, unique temporary files, verified
 downloads, atomic manifest replacement and a complete previous-manifest backup.
-An incomplete or damaged cache never falls back to globbing together content-named
+Any failed refresh serves the complete cached copy; interrupted transfers resume, and
+time out on 60 s of silence rather than on their length. An incomplete or damaged cache never falls back to globbing together content-named
 shards from several generations. Plain pre-manifest caches remain supported.
 
 **Old immutable generations are retained.** This prevents deletion beneath another
@@ -175,7 +176,8 @@ process or a pinned request and supports inspection of older exports. Disk use c
 grow after refreshes. To reclaim space, stop every server using the directory,
 archive any snapshots needed for reproducibility, then clear/rebuild that cache.
 A crashed writer can leave `.iwac-write-lock`; remove it only after confirming its
-owner has stopped. A live lock is never stolen merely because a download is slow.
+owner has stopped. A live lock is never stolen merely because a download is slow: its
+holder touches it every 5 s, and other processes wait for as long as it does.
 
 Database concurrency is 16 active / 128 queued queries. PCA runs in worker threads
 with two active / eight queued projections and an eight-entry generation-keyed

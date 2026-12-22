@@ -193,7 +193,7 @@ export function registerDistributionsTools(server: Server): void {
 
         // Explode once into (item, value), then self-join on the item. Restricting
         // to the top-N values BEFORE the join keeps it a 900-cell problem instead
-        // of a 214x214 one.
+        // of one as wide as the vocabulary.
         const pairs = `
           WITH v AS (
             SELECT "o:id" AS id, trim(raw) AS value

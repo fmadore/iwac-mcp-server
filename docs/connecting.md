@@ -3,7 +3,7 @@
 The [Islam West Africa Collection (IWAC)](https://islam.zmo.de/westafrica/) is
 available as a **Model Context Protocol (MCP) server** — a read-only research
 interface that lets an AI assistant search and analyse the collection directly:
-~16,700 newspaper articles, 1,500 Islamic publications, 5,000 authority records
+~16,700 newspaper articles, 1,500 Islamic publications, 7,400 authority records
 (persons, places, organisations, events, subjects), 860+ academic references,
 plus archival documents, audiovisual recordings and fieldwork photographs from
 Benin, Burkina Faso, Côte d'Ivoire, Niger, Nigeria, and Togo.
