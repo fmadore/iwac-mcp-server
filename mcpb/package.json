@@ -42,7 +42,7 @@
     "clean": "rimraf server",
     "test": "npm run test:unit && npm run test:fixture && npm run test:app && npm run test:skills && npm run test:http && npm run test:tokens && npm run test:packaging",
     "test:unit": "node --import tsx --test \"test/!(embedding-parity).test.ts\"",
-    "test:fixture": "node scripts/make-fixtures.mjs && node --test test/fixture-client.test.mjs test/research-fixture.test.mjs test/query-regressions.test.mjs test/result-correctness.test.mjs test/sentiment-fixture.test.mjs test/telemetry.test.mjs && node test/fixture-server.test.mjs",
+    "test:fixture": "node scripts/make-fixtures.mjs && node --test test/fixture-client.test.mjs test/research-fixture.test.mjs test/query-regressions.test.mjs test/result-correctness.test.mjs test/semantic-fixture.test.mjs test/sentiment-fixture.test.mjs test/telemetry.test.mjs && node test/fixture-server.test.mjs",
     "test:http": "node scripts/make-fixtures.mjs && node test/http-server.test.mjs",
     "test:live": "node smoke-test.mjs",
     "test:parity": "node --import tsx --test test/embedding-parity.test.ts",
