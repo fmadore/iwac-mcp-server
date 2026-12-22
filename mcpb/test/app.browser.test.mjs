@@ -210,7 +210,7 @@ await withFixtureScope(async (scope) => {
     const visibleText = await figure.locator("text").allTextContents();
     assert.ok(visibleText.includes("Benin") && visibleText.includes("Togo"), "exported legend must be visible");
     assert.ok(visibleText.some((text) => text.includes("Selection: keyword: imam")));
-    assert.ok(visibleText.some((text) => text.includes("carry no usable date")));
+    assert.ok(visibleText.some((text) => text.includes("no usable date")));
     assert.notEqual(await figure.locator("text").first().evaluate((el) => getComputedStyle(el).fill), "none");
     await figure.close();
 

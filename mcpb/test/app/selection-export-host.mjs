@@ -129,7 +129,7 @@ export async function selectionExportHostChecks({ fail, dom, rootEl, elements, o
     if(call){
       const svg = call.params.contents[0]?.resource?.text ?? "";
       if(!svg.includes("<style>") || !svg.includes(".tick")) fail("SVG export lost its real bundled stylesheet");
-      if(!svg.includes("Selection: keyword: scope-test") || !svg.includes("carry no usable date")) fail("SVG export dropped scope/caveat");
+      if(!svg.includes("Selection: keyword: scope-test") || !svg.includes("no usable date")) fail("SVG export dropped scope/caveat");
       const parsed = parseHTML(svg).document;
       const visibleText = [...parsed.querySelectorAll("text")].map(x=>x.textContent);
       if(!visibleText.includes("Benin") || !visibleText.includes("Togo")) fail("SVG export has no visible series legend");

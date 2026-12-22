@@ -229,7 +229,8 @@ test("grouped answers stay under the response ceiling on a wide corpus", async (
       const sum = (groups) => Object.values(groups).flatMap(Object.values).reduce((a, b) => a + b, 0);
       assert.ok(p.distribution_by_group["(other groups)"], "the test corpus must be wide enough to fold");
       assert.equal(sum(p.distribution_by_group), p.dated_count);
-      assert.match(p.note, /the chart has them all/);
+      assert.match(p.note, /table and CSV have them all/);
+      assert.doesNotMatch(result._meta["islam.zmo.de/viewData"].note, /To fit one answer/);
       const chart = result._meta["islam.zmo.de/viewData"].distribution_by_group;
       assert.equal(Object.keys(chart).length, 66);
       assert.equal(sum(chart), p.dated_count);

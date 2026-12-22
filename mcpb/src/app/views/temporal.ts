@@ -105,9 +105,10 @@ export function temporalView(p: TemporalPayload): ViewResult {
       split ? "All panels share one vertical scale." : undefined,
       span.note,
       p.undated_count
-        ? `${fmtInt(p.undated_count)} matching items carry no usable date and are absent from the plot.`
+        ? `${fmtInt(p.undated_count)} matching ${p.undated_count === 1 ? "item carries" : "items carry"} no usable date and ${p.undated_count === 1 ? "is" : "are"} absent from the plot.`
         : undefined,
-      p.imprecise_date_count
+      // The server's own note, when it has one, says this in full.
+      p.imprecise_date_count && !p.note?.includes("too imprecise")
         ? `${fmtInt(p.imprecise_date_count)} dates are too imprecise for this calendar.`
         : undefined,
       normalized

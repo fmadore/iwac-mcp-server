@@ -142,7 +142,8 @@ export function lunarView(p: LunarPayload): ViewResult {
       ? `${top.name} leads at ${fmtInt(top.value)} (${Math.round((top.value / baseline - 1) * 100) >= 0 ? "+" : ""}${Math.round((top.value / baseline - 1) * 100)}% vs an even split).`
       : null;
 
-  const imprecise = p.imprecise_date_count
+  // Said once: the server's own note, when it has one, covers it.
+  const imprecise = p.imprecise_date_count && !p.note?.includes("too imprecise")
     ? `${fmtInt(p.imprecise_date_count)} matching item${p.imprecise_date_count === 1 ? "" : "s"} carry a date too ` +
       "imprecise for a lunar month (year- or month-only) and are absent from these bars — not zero."
     : null;

@@ -80,8 +80,11 @@ export function semanticMapView(p: SemanticMapPayload): ViewResult {
           ? ` That leaves ${fmtPct(1 - captured)} in the other dimensions, so distances here are a weak signal: ` +
             `items drawn close together are not necessarily similar. Read this as a rough spread, not as clusters.`
           : ""),
-      "This is PCA, not UMAP. It preserves the broadest axes of variation rather than local neighbourhoods, so " +
-        "it is not the semantic landscape published on islam.zmo.de and should not be compared to it.",
+      // Said once: the server's own note covers it.
+      p.note?.includes("UMAP")
+        ? undefined
+        : "This is PCA, not UMAP. It preserves the broadest axes of variation rather than local neighbourhoods, so " +
+          "it is not the semantic landscape published on islam.zmo.de and should not be compared to it.",
       p.note,
       counts.size > groups.length
         ? `${fmtInt(counts.size - groups.length)} smaller groups are drawn in grey; ` +

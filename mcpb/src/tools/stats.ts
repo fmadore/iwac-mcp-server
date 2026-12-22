@@ -655,11 +655,15 @@ export function registerStatsTools(server: Server): void {
             "It deliberately mixes Gregorian seasons — do not read it as seasonality.",
         );
       }
+      let chartNote = "";
       const folded = groupBy ? foldSmallGroups(grouped, payload.denominators) : undefined;
       if (folded) {
+        // The chart is sent every group, so the sentence below would be untrue
+        // there. Never empty: an empty string is dropped from the payload.
+        chartNote = notes.join(" ") || "Every group is in the table and the CSV.";
         notes.unshift(
           `To fit one answer, only the ${folded.kept === 1 ? "largest group is" : `${folded.kept} largest groups are`} listed and the other ${folded.others} are summed as ` +
-            `"${OTHER_GROUPS}" (the chart has them all). Filter by ${groupBy}, or use granularity=year, for the rest.`,
+            `"${OTHER_GROUPS}" (the chart's table and CSV have them all). Filter by ${groupBy}, or use granularity=year, for the rest.`,
         );
       }
       if (notes.length) payload.note = notes.join(" ");
@@ -667,7 +671,7 @@ export function registerStatsTools(server: Server): void {
       const { distribution_by_group, denominators } = payload;
       return viewResult(
         { ...payload, distribution_by_group: folded.counts, ...(folded.denominators ? { denominators: folded.denominators } : {}) },
-        { distribution_by_group, ...(denominators ? { denominators } : {}) },
+        { distribution_by_group, note: chartNote, ...(denominators ? { denominators } : {}) },
       );
     },
   );
