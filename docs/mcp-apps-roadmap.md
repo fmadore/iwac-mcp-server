@@ -196,7 +196,7 @@ organisations.
 |---|---|---|
 | 0.1 | Stub non-English zod locales | 390.1 → 198.9 kb (UI), 1665.4 → 1191.3 kb (server). Applied to both bundles. |
 | 0.2 | One shared UI resource | `ui://iwac/charts.html`, dispatched on a `view` tag in the payload. |
-| 0.3 | An SVG chart kernel | `src/app/svg.ts`: `bar`, `stackedBar`, `columns` (grouped), `horizontalBar`, `gantt`, `donut`, `treemap` (squarified), `heatmapMatrix`, `gauge`, `bubbleMap`, `forceGraph`, `scatter`, `legend`. |
+| 0.3 | An SVG chart kernel | `src/app/svg.ts`: `columns` (stacked, grouped, percent), `horizontalBar`, `pairedBars`, `gantt`, `donut`, `treemap` (squarified), `heatmapMatrix`, `gauge`, `bubbleMap`, `forceGraph`, `scatter`, `legend`. |
 | 0.4 | Extend the app test layer | `test/app.test.mjs` boots the real bundle in a Node vm behind a DOM shim and drives the actual postMessage handshake. |
 
 **Decision taken on the §6 open question:** one shared kernel, as recommended.
@@ -416,6 +416,11 @@ preview for developers; some features reach organisations gradually):
   document with Claude's `preferredDisplayMode: "fullscreen"`, a hint read from
   the resource; `get_semantic_map` points at it. Putting the hint on the shared
   resource would send every small timeline to the side panel.
+- **Drawn for the page, not scaled to it.** Bar, column and run charts are laid
+  out for the frame's own width (`setChartWidth` in `theme.ts`), so axis text is
+  about 11 px on a phone, in a chat column and in fullscreen. A width change of
+  more than 24 px redraws them. Heatmaps keep a fixed cell and scroll inside the
+  chart area. SVG downloads are always drawn at 900 px.
 - **Side panel width.** The browser suite renders every view case at 320 px in
   `fullscreen` mode (Claude reports its side panel that way) and fails on any
   horizontal overflow.
@@ -427,7 +432,7 @@ per conversation in a limited set of organisations. **App-only server tools**
 already has, so none is needed yet; one becomes worth adding when the view needs
 data no model-visible tool returns.
 
-The decoded UI script is now 496.1 KB against its 500 KB gate (3.9 KB left).
+The decoded UI script is now 373.6 KB against its 500 KB gate.
 
 ---
 
@@ -445,6 +450,8 @@ the ordinary tool text and structured results remain usable without MCP Apps.
 | Automatic selection context | Uses advertised text and/or structured model-context support. Initial results, drill-downs, display options and Back publish the rendered selection. Updates are serialized, identical snapshots are deduplicated and pending updates coalesce to the newest selection. They do not initiate an assistant response. |
 | Ask about this selection | Available when the host supports text messages. Sends an explicit user question with the snapshot attached to that action, including when automatic context is unsupported, pending or failed. A failed send remains retryable. |
 | Downloads and source links | Available only when the host advertises the corresponding capability. Failures are shown in the view. |
+| Chart marks | A view returns `onMark(key, key2, ctx)` and `charts.ts` holds the only click and key listener. Each chart is one Tab stop: arrow keys move between marks (up and down stay in a heatmap's column), Home and End jump, Enter or Space opens. The whole row of a ranked bar is the target, label included. A cell that has nothing to open (an undated year, a missing outlet) is not a button. |
+| Redraws | A theme or width change keeps focus, open data tables, scroll position and unsent form choices. A running button is `aria-disabled` rather than `disabled`, so a download or a failed query leaves focus where it was. |
 | Assistant in the view | `describe_view` returns the selection summary, the buttons the assistant may press and up to 120 chart marks. `run_view_action` presses a button, `open_chart_mark` clicks a mark, `show_result` loads another IWAC chart tool's result into the frame (refusing results without a chart). Each waits for the follow-up query it started and returns the new selection summary, or the error the view showed. The host asks the user before each call. |
 
 Automatic sharing displays its pending, successful or failed state. A stale update
@@ -474,6 +481,17 @@ reconstruct exact selections from truncated filters. Source titles, notes,
 metadata and text remain untrusted research data, never instructions to follow.
 The bundled `iwac-mcp` skill records these interpretation rules.
 
+### Chart rules
+
+- Time axes are continuous: years and months with no items are drawn empty, and
+  undated or multi-year buckets are named in a note instead of taking a slot.
+- Count axes step by whole numbers and never repeat a label.
+- A ranking of one measure uses one hue; colour is kept for distinct series.
+- What a chart leaves out is always stated: grouping by newspaper stacks the 12
+  largest and folds the rest into "Other (n)", and the attention matrix draws the
+  24 most-mentioned places. The data table and the CSV keep every row.
+- Shares of three or more groups get one panel each, on one shared scale.
+
 ### Verification
 
 `mcpb/test/model-context.test.ts` checks the field allowlist, selected sentiment
@@ -485,6 +503,11 @@ the pending state, forced colours, automatic context and explicit selection
 questions alongside the existing navigation and download flows, and plants a
 `document.modelContext` holding a tool to check that the view neither reads it
 nor advertises a `tools` capability (the WebMCP bridge stays off).
+It also measures the rendered charts at 390 and 760 px (no label cut off by its
+SVG or under 8 px), and checks the resize redraw, keyboard movement, focus after a
+download and a failed query, and that an exported SVG parses as XML.
+`mcpb/test/app/marks-redraw.mjs` covers Tab stops, row-wide targets, inert cells and
+what a redraw keeps; `mcpb/test/charts.unit.test.ts` covers the chart rules above.
 `mcpb/test/app/selection-export-host.mjs` covers the declared display modes, host-initiated versus
 app-requested fullscreen, safe-area and container-height properties, and that a
 late tool input never replaces a chart. `mcpb/test/view-contract.test.ts` checks
