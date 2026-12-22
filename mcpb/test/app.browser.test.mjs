@@ -360,6 +360,58 @@ await withFixtureScope(async (scope) => {
         }
       }
 
+      // On a phone a small matrix fits; a wide one scrolls under row labels that
+      // stay, and neither the scroll nor its clip ends up in an exported figure.
+      await lp.setViewportSize({ width: 390, height: 900 });
+      const names = Array.from({ length: 15 }, (_, i) => `Cohésion sociale ${i}`);
+      await show({ view: "cooccurrence", field: "subject", subset: "articles", filters: {}, total_matches: 9,
+        values: names.map((value) => ({ value, count: 9 })), matrix: names.map(() => names.map(() => 3)), top_pairs: [] });
+      assert.equal(await lv.locator(".plot").first().evaluate((box) => box.scrollWidth - box.clientWidth), 0, "a 15-wide matrix must fit a phone");
+      const years = Array.from({ length: 50 }, (_, i) => String(1970 + i));
+      await show({ view: "coverage", subset: "articles", filters: {}, total_matches: 100, source_field: "newspaper",
+        rows: ["La Nation", "Sidwaya"].flatMap((source) => years.map((year) => ({ source, year, total: 1, fulltext: 1 }))) });
+      const scrolled = await lv.locator(".plot").first().evaluate(async (box) => {
+        const label = box.querySelector(".stay text");
+        const left = () => Math.round(label.getBoundingClientRect().left);
+        const before = left();
+        box.scrollLeft = 200;
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const r = label.getBoundingClientRect();
+        const under = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        const past = document.elementFromPoint(r.right + 20, r.top + r.height / 2);
+        return { by: box.scrollLeft, moved: left() - before, under: under?.closest("[data-key]") !== null, past: past?.closest("[data-key]") !== null };
+      });
+      assert.equal(scrolled.by, 200);
+      assert.ok(Math.abs(scrolled.moved) <= 1, `row labels moved ${scrolled.moved}px`);
+      assert.equal(scrolled.under, false, "a cell showed through a row label");
+      assert.equal(scrolled.past, true, "the cells beside the labels must still answer");
+      await lv.locator("#act-svg").click();
+      await lp.waitForFunction(() => window.host.downloads.length === 1);
+      const figure = await lp.evaluate(() => window.host.downloads.shift().contents[0].resource.text);
+      assert.doesNotMatch(figure, /translateX|clip-path/);
+
+      // A comparison is two columns, and its yearly bars stay wide enough to see.
+      const COMPARE = {
+        view: "comparison", subset: "articles", overlap: 0, rows: [],
+        selections: [{ label: "A", filters: { country: "Benin" }, total: 5 }, { label: "B", filters: { country: "Togo" }, total: 7 }],
+        temporal: { omitted_years: 0, rows: ["A", "B"].flatMap((selection) => years.map((year) => ({ selection, year, count: 1, denominator: 4, share: 0.25 }))) },
+      };
+      for (const [width, charts] of [[390, 2], [760, 1]]) {
+        await lp.setViewportSize({ width, height: 900 });
+        await show(COMPARE);
+        await lv.locator("body").evaluate(async (_b, want) => {
+          for (let i = 0; i < 100 && document.querySelectorAll(".plot").length !== want; i++) await new Promise((r) => setTimeout(r, 20));
+        }, charts);
+        const drawn = await lv.locator("body").evaluate(() => ({
+          charts: document.querySelectorAll(".plot").length,
+          bar: Math.min(...[...document.querySelectorAll(".plot rect")].map((r) => r.getBoundingClientRect().width)),
+          table: (({ scrollWidth, clientWidth }) => scrollWidth - clientWidth)(document.querySelector(".scroll")),
+        }));
+        assert.equal(drawn.charts, charts, `comparison at ${width}px`);
+        assert.ok(drawn.bar >= 2.5, `bars ${drawn.bar}px wide at ${width}px`);
+        assert.equal(drawn.table, 0, "the summary table must not scroll sideways");
+      }
+
       // Rotating a phone lays the chart out again and keeps the reader's place.
       await lp.setViewportSize({ width: 390, height: 900 });
       await show(BASE);

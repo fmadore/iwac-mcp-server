@@ -10,6 +10,8 @@ function standalone(svg: Element, y: number, width: number, height: number): str
   const copy = svg.cloneNode(true) as Element;
   for (const el of Array.from(copy.querySelectorAll("[data-key]")))
     for (const name of ["tabindex", "role", "aria-label", "data-key", "data-key2"]) el.removeAttribute(name);
+  // How far the matrix was scrolled is the page's business, not the figure's.
+  for (const el of Array.from(copy.querySelectorAll("g[style]"))) el.removeAttribute("style");
   copy.setAttribute("x", "20");
   copy.setAttribute("y", String(y));
   copy.setAttribute("width", String(width));

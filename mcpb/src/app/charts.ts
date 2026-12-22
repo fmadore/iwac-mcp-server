@@ -19,6 +19,7 @@
 import { App, type McpUiDisplayMode, type McpUiHostContext } from "@modelcontextprotocol/ext-apps";
 import { ViewRequests, wireActions } from "./actions.js";
 import { registerViewTools, resolveMarkKey, type ViewToolResult } from "./appTools.js";
+import { holdLabels } from "./svg.js";
 import { ContextSync } from "./contextSync.js";
 import { buildModelContext } from "./modelContext.js";
 import { chartSvg } from "./export.js";
@@ -653,6 +654,16 @@ root.addEventListener("click", (event) => {
   rove(el);
   openMark(el);
 });
+
+// Captured, because a scroll event does not bubble.
+root.addEventListener(
+  "scroll",
+  (event) => {
+    const box = event.target as Element | null;
+    if (box?.matches?.(".plot")) holdLabels(box);
+  },
+  { capture: true, passive: true },
+);
 
 root.addEventListener("keydown", (event) => {
   const el = markAt(event.target);

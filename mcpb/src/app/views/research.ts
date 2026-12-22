@@ -2,7 +2,7 @@ import { narrowSelection, selectionFrom } from "../../selection.js";
 import type { AttentionPayload, ComparisonPayload, CoveragePayload, ReaderPayload, RecordsPayload, ResearchPayload } from "../../viewContract.js";
 import { csv, describeFilters, empty, panels, type ViewContext, type ViewResult } from "../shell.js";
 import { columns, heatmapMatrix, legend, pairedBars } from "../svg.js";
-import { clip, esc, fmtInt, fmtNum, fmtShare, palette } from "../theme.js";
+import { chartWidth, clip, esc, fmtInt, fmtNum, fmtShare, palette } from "../theme.js";
 import { timeAxis } from "../timeAxis.js";
 import { fieldTitle } from "./field.js";
 
@@ -265,21 +265,42 @@ export function comparisonView(p: ComparisonPayload): ViewResult {
   const span = timeAxis(temporal?.rows.map((r) => r.year) ?? []);
   const share = new Map(temporal?.rows.map((r) => [JSON.stringify([r.selection, r.year]), r.share]));
   const unplaced = temporal?.rows.filter((r) => span.other.includes(r.year)).reduce((a, r) => a + r.count, 0) ?? 0;
+  const hues = palette();
+  const series = SIDES.map((label, i) => ({
+    label,
+    color: hues[i],
+    values: span.buckets.map((year) => 100 * (share.get(JSON.stringify([label, year])) ?? 0)),
+  }));
+  const yearly = (list: typeof series, extra: { height?: number; peak?: number } = {}): string =>
+    columns({
+      ...extra, categories: span.buckets, series: list, mode: "grouped", format: fmtShare,
+      ariaLabel: `${list.length > 1 ? "Two selections" : `Selection ${list[0]?.label}`} as a share of the archived corpus per year (%)`,
+    });
+  // Two bars a year need about ten pixels; on a phone each side gets a chart of
+  // its own instead, on one scale.
+  const split = chartWidth(1100) / span.buckets.length < 10;
+  const peak = Math.max(0, ...series.flatMap((s) => s.values));
+  const drawn = split
+    ? series.map((s) => `<h2>${esc(s.label)} — ${esc(clip(describe(s.label), 90))}</h2>${yearly([s], { height: 180, peak })}`).join("")
+    : yearly(series) + key;
   const trend = temporal && span.buckets.length ? panels([{
-    title: "Share of the archived corpus per year (%)",
-    body: `${columns({
-      categories: span.buckets,
-      series: SIDES.map((label) => ({ label, values: span.buckets.map((year) => 100 * (share.get(JSON.stringify([label, year])) ?? 0)) })),
-      mode: "grouped", format: fmtShare, ariaLabel: "Two selections as a share of the archived corpus per year (%)",
-    })}${key}<details><summary>Yearly counts and denominators</summary>${table(["Selection", "Year", "Count", "Archived corpus", "Share"], temporal.rows.map((r) => [r.selection, r.year, r.count, r.denominator, r.share].map(cell)))}</details>`,
+    title: `Share of the archived corpus per year (%)${split ? ", on one scale" : ""}`,
+    body: `${drawn}<details><summary>Yearly counts and denominators</summary>${table(["Selection", "Year", "Count", "Archived corpus", "Share"], temporal.rows.map((r) => [r.selection, r.year, r.count, r.denominator, r.share].map(cell)))}</details>`,
   }]) : "";
   return {
     title: "Compare two selections",
     subtitle: `${fmtInt(Number(p.overlap))} items belong to both selections`,
     body:
       table(
-        ["Selection", "Filters", "Items", "Body text", "Embedded", "Scored"],
-        selections.map((s) => [s.label, describe(s.label), s.total, s.fulltext ?? "—", s.embedded ?? "—", s.scored ?? "—"].map(cell)),
+        // A column per selection: two columns fit a phone, six do not, and the
+        // figures to compare stand side by side.
+        ["Selection", ...selections.map((s) => String(s.label))],
+        [
+          ["Filters", ...selections.map((s) => describe(String(s.label)))],
+          ...([["Items", "total"], ["Body text", "fulltext"], ["Embedded", "embedded"], ["Scored", "scored"]] as const).map(
+            ([name, k]) => [name, ...selections.map((s) => cell(s[k] ?? "—"))],
+          ),
+        ],
       ) +
       panels(plots) + trend +
       detailTable(p, ["selection", "field", "value", "count", "share"]),

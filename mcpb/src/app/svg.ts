@@ -37,6 +37,9 @@ export interface Frame {
    */
   minWidth?: number;
   ariaLabel: string;
+  /** Width of the row labels (a `.stay` group) that keep their place while the
+   * rest (`.slide`) scrolls beneath them; see `holdLabels`. */
+  stay?: number;
 }
 
 /** Largest enlargement: a small chart must not balloon in a wide frame. */
@@ -57,9 +60,25 @@ export function frame(body: string, f: Frame): string {
   const min = f.minWidth ?? Math.round(w * 0.8);
   const role = body.includes(' data-key="') ? "group" : "img";
   return (
-    `<div class="plot"><svg viewBox="0 0 ${w} ${h}" role="${role}" aria-label="${esc(f.ariaLabel)}" ` +
+    `<div class="plot"${f.stay ? ` style="scroll-padding-left:${f.stay}px"` : ""}><svg viewBox="0 0 ${w} ${h}" role="${role}" aria-label="${esc(f.ariaLabel)}" ` +
     `style="min-width:${min}px;max-width:${Math.round(w * MAX_SCALE)}px">${body}</svg></div>`
   );
+}
+
+/**
+ * Keep a wide matrix's row labels in view while it scrolls: they move with the
+ * box, and the cells passing under them are clipped, because the page's own
+ * background is the host's and unknown, so nothing here could cover them.
+ */
+export function holdLabels(plot: Element): void {
+  const svg = plot.querySelector("svg");
+  const labels = plot.querySelector<SVGGElement>(".stay");
+  const body = plot.querySelector<SVGGElement>(".slide");
+  if (!svg || !labels || !body) return;
+  const drawn = Number(svg.getAttribute("viewBox")?.split(" ")[2]) || 1;
+  const by = plot.scrollLeft * (drawn / (svg.clientWidth || drawn));
+  labels.style.transform = by ? `translateX(${by}px)` : "";
+  body.style.clipPath = by ? `inset(0 0 0 ${by}px)` : "";
 }
 
 const n = (v: number): string => (Math.round(v * 10) / 10).toString();
@@ -683,21 +702,33 @@ export interface MatrixOptions extends Partial<Frame> {
   showValues?: boolean;
 }
 
+/** Smallest cell still worth pressing. */
+const MIN_CELL = 15;
+
 /** Co-occurrence / agreement matrix on a sequential ramp. */
 export function heatmapMatrix(o: MatrixOptions): string {
   const { rows, cols, values } = o;
   if (!rows.length || !cols.length) return "";
   const fmt = o.format ?? fmtInt;
-  const cell = o.cell ?? 26;
-  const rowLabels = rows.map((r) => fit(r, (o.gutter ?? 190) - 14));
-  const gutter = gutterFor(rowLabels, o.gutter ?? 190);
+  const full = o.cell ?? 26;
+  const page = chartWidth(1100);
+  const most = Math.min(o.gutter ?? 190, Math.round(page * 0.36));
+  const rowLabels = rows.map((r) => fit(r, most - 14));
+  const gutter = gutterFor(rowLabels, most);
   // Column labels climb at 45°, so each needs its length × sin 45° above the
   // grid, and the last ones the same again beyond its right edge.
   const colText = cols.map((c) => fit(c, 120));
   const slant = colText.map((c) => textWidth(c) * Math.SQRT1_2);
-  const topLabels = Math.ceil(Math.max(...slant)) + 16;
-  const width =
-    o.width ?? Math.ceil(Math.max(...slant.map((w, j) => gutter + (j + 0.5) * cell + w), gutter + cols.length * cell) + 10);
+  const spread = (size: number): number =>
+    Math.ceil(Math.max(...slant.map((w, j) => gutter + (j + 0.5) * size + w), gutter + cols.length * size) + 10);
+  // On a page too narrow for that (`frame` may shrink it by a fifth), the cells give way first, with the labels
+  // upright over them. A matrix that still does not fit keeps its full size and
+  // scrolls: smaller cells could be neither read nor pressed.
+  const squeezed = Math.floor((page - gutter - 10) / cols.length);
+  const upright = spread(full) * 0.8 > page && squeezed >= MIN_CELL && !o.showValues;
+  const cell = upright ? Math.min(full, squeezed) : full;
+  const topLabels = Math.ceil(upright ? Math.max(...colText.map((c) => textWidth(c))) : Math.max(...slant)) + 16;
+  const width = o.width ?? (upright ? gutter + cols.length * cell + 10 : spread(cell));
   const height = o.height ?? topLabels + rows.length * cell + 10;
   const opens = (r: string, c: string): boolean => (typeof o.clickable === "function" ? o.clickable(r, c) : Boolean(o.clickable));
 
@@ -706,16 +737,21 @@ export function heatmapMatrix(o: MatrixOptions): string {
 
   const colLabels = colText
     .map((c, j) => {
-      const x = n(gutter + j * cell + cell / 2 + 3);
-      return `<text x="${x}" y="${topLabels - 6}" class="tick" transform="rotate(-45 ${x} ${topLabels - 6})">${esc(c)}</text>`;
+      const x = n(gutter + j * cell + cell / 2 + (upright ? 4 : 3));
+      return `<text x="${x}" y="${topLabels - 6}" class="tick" transform="rotate(${upright ? -90 : -45} ${x} ${topLabels - 6})">${esc(c)}</text>`;
     })
     .join("");
 
+  const labels = rowLabels
+    .map(
+      (r, i) =>
+        `<text x="${gutter - 8}" y="${n(topLabels + i * cell + cell / 2 + 4)}" class="tick lbl" text-anchor="end">${esc(r)}</text>`,
+    )
+    .join("");
   const body = rows
     .map((r, i) => {
       const y = topLabels + i * cell;
-      const label = `<text x="${gutter - 8}" y="${n(y + cell / 2 + 4)}" class="tick lbl" text-anchor="end">${esc(rowLabels[i])}</text>`;
-      const cells = cols
+      return cols
         .map((c, j) => {
           const v = values[i]?.[j];
           if (!Number.isFinite(v)) return "";
@@ -730,11 +766,15 @@ export function heatmapMatrix(o: MatrixOptions): string {
           );
         })
         .join("");
-      return label + cells;
     })
     .join("");
 
-  return frame(colLabels + body, { width, height, minWidth: o.minWidth, ariaLabel: o.ariaLabel ?? "Matrix heatmap" });
+  // The bare path pins the group's left edge to the grid's, even when its first
+  // column is empty: that edge is where `holdLabels` measures its clip from.
+  return frame(
+    `<g class="slide"><path d="M${gutter} 0V${height}"/>${colLabels}${body}</g><g class="stay">${labels}</g>`,
+    { width, height, minWidth: o.minWidth, ariaLabel: o.ariaLabel ?? "Matrix heatmap", stay: gutter },
+  );
 }
 
 export interface MapPoint {
