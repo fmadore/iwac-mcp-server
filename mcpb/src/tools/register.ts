@@ -224,22 +224,27 @@ const memoized = new WeakSet<object>();
  * budget across 64 fields. Validation is unchanged, because the SDK parses
  * arguments with the zod schema itself, which still enforces safe integers.
  * Real bounds (`.min(1)`, `.max(50)`) are kept.
+ *
+ * `propertyNames: {type: "string"}`, which zod writes on every record, goes for
+ * the same reason: a JSON key cannot be anything else (~320 tokens over 40).
  */
-export function dropSafeIntegerBounds<T>(json: T): T {
+export function slimJsonSchema<T>(json: T): T {
   if (Array.isArray(json)) {
-    for (const item of json) dropSafeIntegerBounds(item);
+    for (const item of json) slimJsonSchema(item);
   } else if (json && typeof json === "object") {
     const node = json as Record<string, unknown>;
     if (node.minimum === Number.MIN_SAFE_INTEGER) delete node.minimum;
     if (node.maximum === Number.MAX_SAFE_INTEGER) delete node.maximum;
-    for (const value of Object.values(node)) dropSafeIntegerBounds(value);
+    const names = node.propertyNames;
+    if (names && JSON.stringify(names) === '{"type":"string"}') delete node.propertyNames;
+    for (const value of Object.values(node)) slimJsonSchema(value);
   }
   return json;
 }
 
 /**
  * Cache a schema's Standard JSON Schema conversion (`~standard.jsonSchema`),
- * minus the safe-integer bounds (see dropSafeIntegerBounds).
+ * minus what no model needs (see slimJsonSchema).
  *
  * The SDK converts a tool's schemas when it is registered and again on every
  * `tools/list`, with no cache of its own, so under the per-request factory
@@ -260,7 +265,7 @@ export function memoizeJsonSchema(schema: unknown): void {
     const cache = new Map<string, unknown>();
     converters[io] = (options) => {
       const key = JSON.stringify(options ?? null);
-      if (!cache.has(key)) cache.set(key, dropSafeIntegerBounds(convert(options)));
+      if (!cache.has(key)) cache.set(key, slimJsonSchema(convert(options)));
       return structuredClone(cache.get(key));
     };
   }

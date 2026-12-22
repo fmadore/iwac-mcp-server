@@ -4,8 +4,8 @@ import { z } from "zod";
 import { ensureView, query, queryScalarSingle, viewName } from "../../db.js";
 import type { Subset } from "../../config.js";
 import { CHARTS_UI_META, VIEW } from "../appUi.js";
-import { COUNTRIES, errorResult, sourceYears, toolMeta, validateEnum, type Server } from "../_shared.js";
-import { aggregateFilters, filterInputs, withScope } from "./shared.js";
+import { COUNTRIES, emptySelectionNote, errorResult, joinNotes, limitSentence, resolveLimit, sourceYears, toolMeta, validateEnum, type Server } from "../_shared.js";
+import { AGG_SUBSETS, aggregateFilters, filterInputs, withScope } from "./shared.js";
 
 const TOPIC_OUTPUT = z.object({
   view: z.string(),
@@ -34,7 +34,7 @@ export function registerTopicsTools(server: Server): void {
         "Counts of offline LDA topic assignments, optionally over time. Topic labels are interpretive model outputs; exact topic_id filters select assignments rather than keyword matches. Reports unclassified coverage.",
       _meta: CHARTS_UI_META,
       inputSchema: z.strictObject({
-        subset: z.string().optional().describe("articles (default) | references"),
+        subset: z.string().optional().describe("articles (default) | publications | references"),
         ...filterInputs(),
         min_prob: z.number().optional().describe("0-1; keep only assignments at or above this probability"),
         over_time: z.boolean().optional().describe("Also return per-year counts for the leading topics"),
@@ -43,7 +43,7 @@ export function registerTopicsTools(server: Server): void {
       outputSchema: TOPIC_OUTPUT,
     },
     async (args) => {
-      const subsetV = validateEnum(args.subset, ["articles", "references"] as const, "subset");
+      const subsetV = validateEnum(args.subset, AGG_SUBSETS, "subset");
       if (subsetV.err) return errorResult(subsetV.err);
       const subset: Subset = subsetV.canonical ?? "articles";
       const country = validateEnum(args.country, COUNTRIES, "country");
@@ -53,7 +53,6 @@ export function registerTopicsTools(server: Server): void {
       if (!schema.has("lda_topic_label")) {
         return errorResult({
           error: `Subset '${subset}' carries no LDA topic columns in this dataset revision`,
-          valid_values: ["articles"],
         });
       }
 
@@ -113,7 +112,8 @@ export function registerTopicsTools(server: Server): void {
         let viewOnly: ChartOnlyData["topics"] | null = null;
 
         if (args.over_time && schema.has("pub_date")) {
-          const topN = Math.max(1, Math.min(15, args.top_n ?? 8));
+          const top = resolveLimit(args.top_n, 8, 15);
+          const topN = top.value;
           const leading = rows.slice(0, topN).map((r) => String(r.label));
           const perYear = await query(
             `SELECT ${sourceYears().bucket} AS bucket,
@@ -188,6 +188,7 @@ export function registerTopicsTools(server: Server): void {
               `Over-time bands cover the ${topN} largest topics; the remaining ${rows.length - topN} are summed ` +
               `into "${OTHER}" so the bands still total the classified count. ${payload.note}`;
           }
+          payload.note = joinNotes(limitSentence(top, "top_n"), payload.note);
           viewOnly = { periods: sortedPeriods, series_by_topic: series };
         }
 
@@ -202,6 +203,7 @@ export function registerTopicsTools(server: Server): void {
             ` and are not in the distribution.` +
             (payload.note ? ` ${payload.note}` : "");
         }
+        payload.note = joinNotes(await emptySelectionNote(subset, schema, total, args), payload.note);
         return viewOnly ? chartViewResult(payload, viewOnly) : chartResult(payload);
       });
     },

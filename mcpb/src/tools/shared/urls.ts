@@ -1,5 +1,7 @@
 import { ALL_SUBSETS, type Subset } from "../../config.js";
 import { ensureView, q, query, viewName } from "../../db.js";
+import { requestSignal } from "../../request.js";
+import type { ErrorCode } from "./results.js";
 
 // -----------------------------------------------------------------------------
 // The canonical IWAC item URL, and every form of item reference a client may
@@ -165,7 +167,9 @@ export interface ResolvedItem {
   id: string;
 }
 
-export type Resolution = { ok: true; item: ResolvedItem } | { ok: false; error: string; candidates?: string[] };
+export type Resolution =
+  | { ok: true; item: ResolvedItem }
+  | { ok: false; error: string; candidates?: string[]; code?: ErrorCode };
 
 /** The SQL predicate "`identifier` holds this value among its pipe-separated ones". */
 export const IDENTIFIER_MATCH_SQL = `list_contains(list_transform(str_split(coalesce(CAST(${q("identifier")} AS VARCHAR), ''), '|'), lambda x: lower(trim(x))), ?)`;
@@ -198,9 +202,11 @@ export async function resolveIdentifier(identifier: string, subset: Subset): Pro
  * The subset holding a bare `o:id` (an un-namespaced number or a numeric URL).
  * Omeka ids are unique per installation, but every subset is checked and two
  * hits are reported as ambiguous rather than guessed between. A subset that
- * cannot be loaded is skipped.
+ * cannot be loaded is skipped while another holds the id; when none does, the
+ * item may be in the one that failed, so "not found" would be a false absence.
  */
 export async function resolveBareId(id: string, subsets: readonly Subset[] = ALL_SUBSETS): Promise<Resolution> {
+  const failed: Subset[] = [];
   const hits = await Promise.all(
     subsets.map(async (subset) => {
       try {
@@ -209,12 +215,21 @@ export async function resolveBareId(id: string, subsets: readonly Subset[] = ALL
         const rows = await query(`SELECT 1 FROM ${viewName(subset)} WHERE CAST(${q("o:id")} AS VARCHAR) = ? LIMIT 1`, [id]);
         return rows.length ? [subset] : [];
       } catch {
+        requestSignal()?.throwIfAborted();
+        failed.push(subset);
         return [];
       }
     }),
   );
   const found = hits.flat();
   const first = found[0];
+  if (!first && failed.length) {
+    return {
+      ok: false,
+      code: "unavailable",
+      error: `Id '${id}' is in none of the categories that could be loaded, but ${failed.join(", ")} could not be. Retry shortly.`,
+    };
+  }
   if (!first) return { ok: false, error: `No IWAC item with id '${id}'.` };
   if (found.length > 1) {
     const candidates = found.map((s) => `${s}:${id}`);

@@ -16,7 +16,9 @@ import {
   CONSENSUS_INSTRUMENT_COL,
   countryParam,
   DEFAULT_SENTIMENT_MODEL,
+  didYouMean,
   DISPUTE_FIELDS,
+  emptySelectionNote,
   errorResult,
   foldedEquals,
   pipeValueEquals,
@@ -203,17 +205,17 @@ export function registerSentimentTools(server: Server): void {
       pipeValueFilterIfExists(schema, where, params, "country", country.canonical);
       pipeValueFilterIfExists(schema, where, params, "subject", args.subject);
 
-      return textResult(
-        await runListQuery({
-          subset: "articles",
-          where,
-          params,
-          cols: colsFor("articles", schema, "sentiment"),
-          orderBy: pubDateOrder(schema),
-          limit,
-          offset,
-        }),
-      );
+      const env = await runListQuery({
+        subset: "articles",
+        where,
+        params,
+        cols: colsFor("articles", schema, "sentiment"),
+        orderBy: pubDateOrder(schema),
+        limit,
+        offset,
+      });
+      if (env.total_matches === 0) Object.assign(env, await didYouMean("articles", schema, args));
+      return textResult(env);
     },
   );
 
@@ -313,6 +315,8 @@ export function registerSentimentTools(server: Server): void {
           total_articles: total,
           filters: echo,
         };
+        const emptyNote = await emptySelectionNote("articles", schema, total, args);
+        if (emptyNote) payload.note = emptyNote;
 
         /** Polarity, centrality and subjectivity for one model, under this filter. */
         const distributionsFor = async (model: SentimentModel): Promise<ModelBlock> => {

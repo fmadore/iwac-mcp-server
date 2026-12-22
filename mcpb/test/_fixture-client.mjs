@@ -1,5 +1,8 @@
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { DuckDBInstance } from "@duckdb/node-api";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertFreshBuild } from "./_harness.mjs";
@@ -61,3 +64,40 @@ export async function withFixtureScope(run) {
   if (errors.length) throw new AggregateError(errors, "Fixture test or cleanup failed");
   return value;
 }
+
+/**
+ * Run a test against a private copy of the fixtures with some subsets edited.
+ * `edits` maps a subset to a function that changes its table, always named
+ * `edited`; `run` gets a connected client and, for each edited subset in turn,
+ * the connection holding its table.
+ */
+export async function withEditedFixtures(edits, run) {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "iwac-edited-fixtures-"));
+  const open = [];
+  try {
+    await fs.cp(new URL("./fixtures/", import.meta.url), directory, { recursive: true });
+    for (const [subset, edit] of Object.entries(edits)) {
+      const db = await DuckDBInstance.create(":memory:");
+      const conn = await db.connect();
+      open.push({ db, conn });
+      const file = path.join(directory, subset, "train-00000-of-00001.parquet");
+      const escaped = file.replaceAll("\\", "/").replaceAll("'", "''");
+      await conn.run(`CREATE TABLE edited AS SELECT * FROM read_parquet('${escaped}')`);
+      await edit(conn);
+      await fs.rm(file);
+      await conn.run(`COPY edited TO '${escaped}' (FORMAT PARQUET)`);
+    }
+    await withFixtureScope(async (scope) => {
+      const { client } = await scope.connect({ name: "edited-fixtures", cacheDir: directory, stderr: "ignore" });
+      await run(client, ...open.map(({ conn }) => conn));
+    });
+  } finally {
+    for (const { db, conn } of open) {
+      conn.closeSync();
+      db.closeSync();
+    }
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+}
+
+export const withEditedSubset = (subset, edit, run) => withEditedFixtures({ [subset]: edit }, run);

@@ -4,7 +4,7 @@ import { ensureView, q, query, queryOne, viewName, viewGeneration } from "../../
 import type { Subset } from "../../config.js";
 import { foldSql } from "../shared/fold.js";
 import { CHARTS_UI_META, VIEW } from "../appUi.js";
-import { COUNTRIES, errorResult, rowsToMap, toolMeta, validateEnum, type Server } from "../_shared.js";
+import { COUNTRIES, emptySelectionNote, errorResult, joinNotes, limitSentence, resolveLimit, rowsToMap, toolMeta, validateEnum, type Server } from "../_shared.js";
 import { AGG_SUBSETS, aggregateFilters, explode, filterInputs, withScope } from "./shared.js";
 
 const geoCache = new Map<number, { total: number; geocoded: number }>();
@@ -62,7 +62,7 @@ export function registerPlacesTools(server: Server): void {
         if (geoCache.size > 2) geoCache.clear();
         geoCache.set(generation, geoCoverage);
       }
-      const topN = Math.max(1, Math.min(200, args.top_n ?? 60));
+      const top = resolveLimit(args.top_n, 60, 200);
 
       const filters = aggregateFilters(subset, schema, { ...args, country: country.canonical });
       if (filters.err) return errorResult(filters.err);
@@ -106,6 +106,8 @@ export function registerPlacesTools(server: Server): void {
         const places: Record<string, unknown>[] = [];
         const ungeocoded: Record<string, unknown>[] = [];
         let ungeocodedMentions = 0;
+        let ungeocodedPlaces = 0;
+        let mapped = 0;
         for (const r of rows) {
           const lat = r.lat == null ? null : Number(r.lat);
           const lng = r.lng == null ? null : Number(r.lng);
@@ -118,12 +120,16 @@ export function registerPlacesTools(server: Server): void {
             Math.abs(lat) <= 90 &&
             Math.abs(lng) <= 180
           ) {
-            if (places.length < topN) places.push({ place: String(r.place), count, lat, lng });
+            mapped++;
+            if (places.length < top.value) places.push({ place: String(r.place), count, lat, lng });
           } else {
             ungeocodedMentions += count;
+            ungeocodedPlaces++;
             if (ungeocoded.length < 25) ungeocoded.push({ place: String(r.place), count });
           }
         }
+
+        const total = Number(totals?.n ?? 0);
 
         // Two different geographies, deliberately: where the items were PUBLISHED
         // (per-country counts) against where they LOOK (the named places). The map
@@ -146,16 +152,23 @@ export function registerPlacesTools(server: Server): void {
           view: VIEW.places,
           subset,
           filters: echo,
-          total_matches: Number(totals?.n ?? 0),
+          total_matches: total,
           items_with_place: Number(totals?.filled ?? 0),
           ...(Object.keys(byCountry).length ? { items_by_country: byCountry } : {}),
           places,
           ...(ungeocoded.length ? { ungeocoded, ungeocoded_mentions: ungeocodedMentions } : {}),
           geocode_coverage: geoCoverage,
-          note:
+          note: joinNotes(
+            await emptySelectionNote(subset, schema, total, args),
+            limitSentence(top, "top_n"),
+            mapped > places.length &&
+              `Showing the ${places.length} most tagged of ${mapped} geocoded places${top.value < top.max ? `; raise top_n (max ${top.max}) for more` : ""}.`,
+            ungeocodedPlaces > ungeocoded.length &&
+              `'ungeocoded' lists ${ungeocoded.length} of ${ungeocodedPlaces} places; ungeocoded_mentions counts all of them.`,
             `The loaded authority index has ${geoCoverage?.geocoded ?? 0} geocoded places of ${geoCoverage?.total ?? 0}. A named ` +
             `place with no geocoded index entry is listed under 'ungeocoded' with its count, not dropped. ` +
             `'spatial' is multi-valued, so counts sum to more than the item count.`,
+          ),
         });
       });
     },

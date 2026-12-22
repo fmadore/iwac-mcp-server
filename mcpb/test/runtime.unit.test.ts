@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 
 import { rowsToMap } from "../src/tools/_shared.js";
 import { activeQueries, MAX_ACTIVE_QUERIES, q, query, selectList } from "../src/db.js";
-import { dropSafeIntegerBounds, memoizeJsonSchema } from "../src/tools/register.js";
+import { slimJsonSchema, memoizeJsonSchema } from "../src/tools/register.js";
 import { z } from "zod";
 import { envString, parseAllowedOrigins, parsePositiveInt, parseRefreshHours } from "../src/config.js";
 import { at, must } from "./_must.js";
@@ -66,7 +66,7 @@ describe("memoizeJsonSchema (per-request server factory)", () => {
       .jsonSchema[io]({ target: "draft-2020-12" });
   it("returns what a fresh conversion returns, as a new object every call", () => {
     const schema = z.object({ q: z.string().describe("query"), n: z.number().int().optional() });
-    const fresh = dropSafeIntegerBounds(convert(schema, "input"));
+    const fresh = slimJsonSchema(convert(schema, "input"));
     memoizeJsonSchema(schema);
     const a = convert(schema, "input");
     const b = convert(schema, "input");
@@ -77,7 +77,7 @@ describe("memoizeJsonSchema (per-request server factory)", () => {
     assert.deepEqual(convert(schema, "input"), fresh);
     assert.deepEqual(
       convert(schema, "output"),
-      dropSafeIntegerBounds(z.toJSONSchema(schema, { target: "draft-2020-12", io: "output" })),
+      slimJsonSchema(z.toJSONSchema(schema, { target: "draft-2020-12", io: "output" })),
     );
   });
   // ~20 tokens per integer field, 64 fields: the always-on budget paid ~1,200
@@ -97,6 +97,12 @@ describe("memoizeJsonSchema (per-request server factory)", () => {
     assert.deepEqual(items, { type: "integer", minimum: 0 });
     // Validation is the zod schema's, untouched: an unsafe integer still fails.
     assert.equal(schema.safeParse({ id: 2 ** 60, limit: 5, nested: { ids: [] } }).success, false);
+  });
+  it("drops the propertyNames of a string-keyed record, keeping one that constrains", () => {
+    const free = slimJsonSchema(z.toJSONSchema(z.object({ exact: z.record(z.string(), z.number()) })));
+    assert.equal(JSON.stringify(free).includes("propertyNames"), false);
+    const constrained = slimJsonSchema(z.toJSONSchema(z.record(z.string().regex(/^a/), z.number())));
+    assert.equal(JSON.stringify(constrained).includes("propertyNames"), true);
   });
   it("ignores values without a Standard JSON Schema hook and is idempotent", () => {
     memoizeJsonSchema(undefined);

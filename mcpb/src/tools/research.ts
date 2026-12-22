@@ -176,6 +176,12 @@ export function registerResearchTools(server: Server): void {
       outputSchema: output,
     },
     async ({ mode, subset: requested, selection = {}, comparison, offset, limit, link }) => {
+      // Accepted by the schema for every mode but read by one: refuse them
+      // elsewhere, or a comparison sent without mode=compare answers for A alone.
+      if (comparison && mode !== "compare")
+        return errorResult({ error: `comparison is read only by mode=compare, not mode=${mode}` });
+      if (link && !isExportMode(mode))
+        return errorResult({ error: `link applies only to export modes (${EXPORT_MODES.join(", ")}), not mode=${mode}` });
       if (mode === "concordance" && !selection.keyword?.trim())
         return errorResult({ error: "Concordance requires nonempty selection.keyword" });
       const subset = mode === "aliases" ? "index" : requested;

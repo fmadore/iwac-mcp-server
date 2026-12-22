@@ -50,13 +50,14 @@ const PATH_ALIASES: Record<string, ResearchPath> = {
 const PATH_NUMBERS: Record<string, ResearchPath> = { "1": "concise", "2": "interview", "3": "report" };
 
 /** Resolve a typed path by number or by the prefix of its first word ("rep",
- * "2", "Detailed report"). Undefined means no path chosen: the model offers
+ * "2", "Detailed report"). One letter is too little to choose on ("a" would
+ * mean "answer"). Undefined means no path chosen: the model offers
  * the choice instead of guessing one. */
 export function resolvePath(value: string | undefined): ResearchPath | undefined {
   const v = (value ?? "").trim().toLowerCase();
   if (PATH_NUMBERS[v]) return PATH_NUMBERS[v];
   const word = v.split(/[^a-z]+/).find(Boolean);
-  if (!word) return undefined;
+  if (!word || word.length < 2) return undefined;
   const hit = Object.keys(PATH_ALIASES).find((alias) => alias.startsWith(word));
   return hit ? PATH_ALIASES[hit] : undefined;
 }

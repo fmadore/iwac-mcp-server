@@ -104,6 +104,9 @@ test("an empty quoted keyword is refused instead of selecting the whole subset",
   // A literal keyword with aliases is matched as written, so it is still runnable.
   assert.equal(aggregateFilters("articles", new Set(["title"]), { keyword: '""', keyword_aliases: ["hadj"] }).err, undefined);
   // An absent or blank keyword on the per-subset tools still means "no keyword".
+  const words = (n: number) => Array.from({ length: n }, (_, i) => `mot${i}`).join(" ");
+  assert.equal(allTermsFilter(new Set(["title"]), [], [], ["title"], words(12)), undefined);
+  assert.match(allTermsFilter(new Set(["title"]), [], [], ["title"], words(13)) ?? "", /at most 12 terms/);
   assert.equal(allTermsFilter(new Set(["title"]), [], [], ["title"], undefined), undefined);
   assert.equal(allTermsFilter(new Set(["title"]), [], [], ["title"], ""), undefined);
 });

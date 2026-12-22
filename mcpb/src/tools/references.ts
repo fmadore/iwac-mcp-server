@@ -52,7 +52,7 @@ export function registerReferenceTools(server: Server): void {
               "Mémoire de licence | Article de blog | Working paper. Use the full label for precision — " +
               "'Livre' alone also matches 'Chapitre de livre' and 'Compte rendu de livre'.",
           ),
-        subject: z.string().optional().describe("Subject tag (sparse: ~27% of references are tagged)"),
+        subject: z.string().optional().describe("Subject tag (~37% of references are tagged)"),
         country: countryParam({ nigeria: true }),
         language: z.string().optional().describe("e.g. Français | Anglais"),
         date_from: z.string().optional().describe("Earliest year, YYYY"),
@@ -99,6 +99,9 @@ export function registerReferenceTools(server: Server): void {
         limit,
         offset,
       });
+      // A finer bound is accepted, so say that only its year was used.
+      if (/\d{4}-\d/.test(`${args.date_from ?? ""} ${args.date_to ?? ""}`))
+        env.note = "References are dated by year, so date_from and date_to filter by their year only.";
       if (env.total_matches === 0) Object.assign(env, await didYouMean("references", schema, args));
       return textResult(env);
     },
@@ -111,7 +114,7 @@ export function registerReferenceTools(server: Server): void {
       ...toolMeta("Get reference details"),
       description:
         "Full bibliographic record for one academic reference (by id), including the complete abstract " +
-        "(present for ~51% of references), subjects, DOI/URL, `same_as` (Wikidata and OpenAlex work URLs), " +
+        "(~59% of references), subjects, DOI/URL, `same_as` (Wikidata and OpenAlex work URLs), " +
         "and host-work details (book, volume, issue, pages).",
       inputSchema: z.strictObject({ reference_id: z.number().int() }),
     },
@@ -128,7 +131,7 @@ export function registerReferenceTools(server: Server): void {
       ...toolMeta("Semantic search for academic references"),
       description:
         "Semantic search over academic references by title + abstract, across languages. Only references with an " +
-        `abstract (about half) are covered; use search_references for the rest. ${SEMANTIC_NOTE}`,
+        `abstract (~59%) are covered; use search_references for the rest. ${SEMANTIC_NOTE}`,
       inputSchema: z.strictObject({
         query: z.string().trim().min(1).max(MAX_INPUT_STRING_CHARS).describe("Natural-language query, any language"),
         reference_type: z.string().optional().describe("French type label, substring (e.g. Thèse de doctorat)"),
