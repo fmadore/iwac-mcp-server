@@ -80,6 +80,16 @@ test("shares divide by the same country, outlet and dates, not by the theme", as
     assert.deepEqual(dated.denominators, { all: { 2003: 1, 2010: 1 } });
     const all = await call(client, "get_temporal_distribution", { normalize_by: "scope" });
     const searchable = await call(client, "get_temporal_distribution", { normalize_by: "searchable" });
+    // The lunar month is a date bound and stays; an exact subject is a theme and
+    // goes; an exact country is scope and stays.
+    const lunar = await call(client, "get_temporal_distribution", {
+      hijri_month: "11", keyword: "Ouagadougou", normalize_by: "scope",
+    });
+    assert.deepEqual([lunar.distribution, lunar.denominators], [{ 2003: 1 }, { all: { 2003: 1, 2010: 1 } }]);
+    const exact = await call(client, "get_temporal_distribution", {
+      exact: { subject: ["Pèlerinage"], country: ["Benin"] }, normalize_by: "scope",
+    });
+    assert.deepEqual([exact.distribution, exact.denominators], [{ 1995: 1 }, { all: { 1995: 1, 2001: 1 } }]);
     assert.equal(all.denominators.all[2019], 1);
     assert.equal(searchable.denominators.all[2019], undefined, "an article without text is not searchable");
     assert.equal(searchable.distribution[2019], undefined);
@@ -93,6 +103,17 @@ test("a probability cutoff keeps the assignments at the cutoff", async () => {
     assert.equal((await call(client, "get_topic_distribution", { min_prob: 0.41 })).classified, 3);
     assert.equal((await call(client, "search_articles", { exact: { min_prob: ["0.41"] } })).total_matches, 3);
     assert.equal((await call(client, "search_articles", { exact: { min_prob: ["0.42"] } })).total_matches, 2);
+  });
+});
+
+test("scored_by keeps the articles a model scored, abstentions excluded", async () => {
+  await withEditedFixtures({
+    articles: (conn) => conn.run(`UPDATE edited SET gpt_5_6_luna_polarite = CASE "o:id" WHEN '101' THEN NULL WHEN '102' THEN ' ' ELSE 'Neutre' END`),
+  }, async (client) => {
+    const scored = async (...models) => ids(await call(client, "search_articles", { exact: { scored_by: models } }));
+    assert.deepEqual(await scored("gpt-5-6-luna"), ["103", "104", "105", "106"]);
+    assert.equal((await scored("claude-haiku-5-5")).length, 6);
+    assert.deepEqual(await scored("gpt-5-6-luna", "claude-haiku-5-5"), ["103", "104", "105", "106"]);
   });
 });
 
