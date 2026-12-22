@@ -7,9 +7,10 @@ import type { TopicsPayload } from "../../viewContract.js";
 // terms ("imam - mosquée - communauté_musulman - prière - fidèle - hadj"),
 // which is right for a model reading JSON and far too long for a treemap cell,
 // so the chart shows the first terms and keeps the whole label in the tooltip.
-import { csv, empty, type ViewResult } from "../shell.js";
+import { activeFilters, csv, empty, type ViewResult } from "../shell.js";
 import { legend, stackedBar, treemap } from "../svg.js";
-import { fmtInt } from "../theme.js";
+import { fmtInt, palette } from "../theme.js";
+import { timeAxis } from "../timeAxis.js";
 
 /** First `n` terms of an LDA label, which is what fits in a cell or a legend. */
 export function shortLabel(label: string, n = 3): string {
@@ -44,21 +45,25 @@ export function topicsView(p: TopicsPayload): ViewResult {
 
   // Over-time bands, when the tool was asked for them.
   const series = p.series_by_topic;
-  const periods = p.periods ?? [];
+  const { buckets: periods, note: spanNote } = timeAxis(p.periods ?? []);
   const bands = series ? Object.keys(series) : [];
   // "(other topics)" last, so the named bands stay adjacent at the bottom.
   bands.sort((a, b) => Number(a.startsWith("(")) - Number(b.startsWith("(")) || a.localeCompare(b, "fr"));
+  // The residual band is not one more topic, so it takes no topic's colour.
+  const hues = palette();
+  const colors = bands.map((b, i) => (b.startsWith("(") ? "var(--muted)" : (hues[i % hues.length] ?? "var(--muted)")));
   const overTime =
     series && periods.length
       ? stackedBar({
           categories: periods,
-          series: bands.map((label) => ({
+          series: bands.map((label, i) => ({
             label: shortLabel(label, 2),
+            color: colors[i],
             values: periods.map((y) => series[label]?.[y] ?? 0),
           })),
           height: 260,
           ariaLabel: "Topics over time",
-        }) + legend(bands.map((b) => shortLabel(b, 2)))
+        }) + legend(bands.map((b) => shortLabel(b, 2)), colors)
       : "";
 
   const classified = p.classified ?? topics.reduce((a, t) => a + (t.count ?? 0), 0);
@@ -71,6 +76,7 @@ export function topicsView(p: TopicsPayload): ViewResult {
     body: map + overTime,
     notes: [
       p.note,
+      spanNote,
       "Topics come from an LDA model fitted offline over the full text, so they describe what a piece is about " +
         "rather than which words it contains.",
       overTime ? null : "Click a topic to filter the collection to it.",
@@ -83,9 +89,7 @@ export function topicsView(p: TopicsPayload): ViewResult {
           ctx.run("get_topic_distribution", {
             subset: p.subset,
             ...(overTime ? {} : { over_time: true }),
-            ...Object.fromEntries(
-              Object.entries(p.filters ?? {}).filter(([, v]) => v !== null && v !== undefined && v !== ""),
-            ),
+            ...activeFilters(p.filters),
           }),
       },
       {
@@ -102,18 +106,12 @@ export function topicsView(p: TopicsPayload): ViewResult {
           ),
       },
     ],
-    wire(root, ctx) {
-      root.querySelectorAll<SVGElement>(".hit[data-key]").forEach((el) => {
-        el.addEventListener("click", () => {
-          const key = el.getAttribute("data-key");
-          if (key === null) return;
-          const at = key.indexOf("@");
-          const selection = narrowSelection(selectionFrom(p.filters), "topic_id", at < 0 ? key : key.slice(0, at));
-          void ctx.run("get_temporal_distribution", {
-            subset: p.subset ?? "articles",
-            ...(at < 0 ? selection : narrowSelection(selection, "topic_model", key.slice(at + 1))),
-          });
-        });
+    onMark(key, _key2, ctx) {
+      const at = key.indexOf("@");
+      const selection = narrowSelection(selectionFrom(p.filters), "topic_id", at < 0 ? key : key.slice(0, at));
+      void ctx.run("get_temporal_distribution", {
+        subset: p.subset ?? "articles",
+        ...(at < 0 ? selection : narrowSelection(selection, "topic_model", key.slice(at + 1))),
       });
     },
   };

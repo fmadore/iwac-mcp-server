@@ -12,9 +12,10 @@ import type { LexicalGroup, LexicalPayload } from "../../viewContract.js";
 //   * present the non-French items as unreadable. Readability is scored against
 //     a French lexicon, so the server leaves those rows out of that metric and
 //     this view says how many, rather than ranking them at the bottom.
-import { csv, empty, panels, type ViewResult } from "../shell.js";
+import { activeFilters, csv, empty, panels, type ViewResult } from "../shell.js";
 import { columns, horizontalBar } from "../svg.js";
 import { fmtInt, fmtNum } from "../theme.js";
+import { timeAxis } from "../timeAxis.js";
 
 const SERIES: { key: keyof LexicalGroup; title: string; places: number }[] = [
   { key: "readability_avg", title: "Readability (French, higher = easier)", places: 1 },
@@ -34,34 +35,32 @@ export function lexicalView(p: LexicalPayload): ViewResult {
     };
   }
 
-  const labels = groups.map((g) => g.group ?? "");
+  const byYear = groupBy === "year" ? timeAxis(groups.map((g) => g.group ?? "")) : undefined;
+  const lookup = new Map(groups.map((g) => [g.group ?? "", g]));
   // A year axis is ordered and dense, so it reads as a trend; newspapers and
   // countries are an unordered set and read as a ranking.
   const draw = (key: keyof LexicalGroup, places: number): string => {
     const values = groups.map((g) => Number(g[key] ?? 0));
     if (!values.some((v) => v > 0)) return "";
-    const format = (v: number) => fmtNum(v, places);
-    return groupBy === "year"
+    const format = (v: number) => (places ? fmtNum(v, places) : fmtInt(v));
+    return byYear
       ? columns({
-          categories: labels,
-          series: [{ label: String(key), values }],
+          categories: byYear.buckets,
+          series: [{ label: String(key), values: byYear.buckets.map((y) => Number(lookup.get(y)?.[key] ?? 0)) }],
           format,
           height: 200,
-          width: 780,
           ariaLabel: String(key),
         })
       : horizontalBar({
           items: groups.map((g, i) => ({ label: g.group ?? "", value: values[i] ?? 0, note: `${fmtInt(g.items ?? 0)} items` })),
           format,
-          gutter: 190,
-          width: 620,
           ariaLabel: String(key),
         });
   };
 
   return {
     title: `Press language by ${groupBy}`,
-    subtitle: `${fmtInt(groups.length)} ${groupBy === "year" ? "years" : `${groupBy}s`} · ${fmtInt(p.total_matches ?? 0)} items`,
+    subtitle: `${fmtInt(groups.length)} ${groups.length === 1 ? groupBy : groupBy === "country" ? "countries" : `${groupBy}s`} · ${fmtInt(p.total_matches ?? 0)} items`,
     chips: p.filters,
     body: panels(SERIES.map((s) => ({ title: s.title, body: draw(s.key, s.places) }))),
     notes: [
@@ -72,6 +71,8 @@ export function lexicalView(p: LexicalPayload): ViewResult {
         : null,
       "MATTR is a moving-average type-token ratio and is already length-robust: comparing it across groups of " +
         "different article lengths is valid, and normalising it by word count would not be.",
+      byYear?.other.length ? `Not on the year axis: ${byYear.other.join(", ")}. The CSV has them.` : null,
+      byYear?.note,
       "The scores are computed upstream from the collection's own OCR, so they cover articles whose full text this " +
         "dataset does not ship.",
       p.note,
@@ -83,9 +84,7 @@ export function lexicalView(p: LexicalPayload): ViewResult {
         run: (ctx) =>
           ctx.run("get_lexical_metrics", {
             group_by: groupBy === "year" ? "newspaper" : "year",
-            ...Object.fromEntries(
-              Object.entries(p.filters ?? {}).filter(([, v]) => v !== null && v !== undefined && v !== ""),
-            ),
+            ...activeFilters(p.filters),
           }),
       },
       {

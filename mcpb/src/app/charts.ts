@@ -32,8 +32,8 @@ import {
   type ViewOptions,
   type ViewResult,
 } from "./shell.js";
-import { esc } from "./theme.js";
-import { setTheme } from "./theme.js";
+import { markAt, markKey, marksIn, neighbour, prepareMarks, rove } from "./marks.js";
+import { DEFAULT_WIDTH, esc, setChartWidth, setTheme } from "./theme.js";
 import { renderView } from "./views/index.js";
 import { selectionFrom } from "../selection.js";
 import { VIEW_DATA_META_KEY } from "../viewContract.js";
@@ -349,11 +349,9 @@ const ctx: ViewContext = {
     await track(load(name, args));
   },
   setOption(key, value) {
-    const focused = document.activeElement?.id;
     options = { ...options, [key]: value };
     render(current);
     persistViewState();
-    if (focused) document.getElementById(focused)?.focus?.();
   },
   canDownload: false,
   canOpenLink: false,
@@ -402,7 +400,71 @@ const ctx: ViewContext = {
 // Render
 // -----------------------------------------------------------------------------
 
+/** Width the last render was laid out for. */
+let laidOut = 0;
+
+/** The heading and the chart: what the page shows and what an SVG export holds. */
+function figure(result: ViewResult): string {
+  return `
+    <header>
+      <h1 tabindex="-1"${result.titleLang === undefined ? "" : ` lang="${esc(result.titleLang)}"`}>${esc(result.title)}</h1>
+      ${result.subtitle ? `<p class="totals">${esc(result.subtitle)}</p>` : ""}
+      ${result.chips === undefined ? "" : `<div class="chips">${chips(result.chips)}</div>`}
+    </header>
+    ${transientError ? `<p class="warn" role="alert">${esc(transientError)}</p>` : ""}
+    <div class="chart">${result.body}</div>`;
+}
+
+/** Export at the default width whatever the page's, so a figure downloaded from
+ * a phone is the same figure. */
+function exportSvg(payload: BasePayload): string {
+  setChartWidth(DEFAULT_WIDTH);
+  try {
+    const result = renderView(payload, options);
+    if (!result) throw new Error("There is no chart to export.");
+    const page = document.createElement("div");
+    page.innerHTML = figure(result);
+    return chartSvg(page, result, payload);
+  } finally {
+    setChartWidth(laidOut);
+  }
+}
+
+/**
+ * What a reader had done to the page that a redraw of the SAME payload (a
+ * theme change, an option toggle, a failed query) must not undo: where the
+ * keyboard was, which data tables were open, how far each box was scrolled.
+ */
+function keepPlace(): () => void {
+  const active = document.activeElement;
+  const inside = active && root.contains(active);
+  const id = inside ? active.id : "";
+  const mark = inside ? markAt(active) : null;
+  const key = mark && markKey(mark);
+  const open = [...root.querySelectorAll("details")].map((d) => d.hasAttribute("open"));
+  const chosen = [...root.querySelectorAll("select")].map((s) => s.value);
+  const boxes = () => [...root.querySelectorAll<HTMLElement>(".plot, .panel, .scroll")];
+  const scrolled = boxes().map((b) => [b.scrollLeft, b.scrollTop]);
+  return () => {
+    root.querySelectorAll("details").forEach((d, i) => {
+      if (open[i]) d.setAttribute("open", "");
+    });
+    boxes().forEach((b, i) => {
+      const [left = 0, top = 0] = scrolled[i] ?? [];
+      if (left) b.scrollLeft = left;
+      if (top) b.scrollTop = top;
+    });
+    root.querySelectorAll("select").forEach((s, i) => {
+      if (chosen[i]) s.value = chosen[i];
+    });
+    const again = key ? marksIn(root).find((m) => markKey(m) === key) : undefined;
+    if (again) rove(again);
+    (again ?? (id ? document.getElementById(id) : null))?.focus?.({ preventScroll: true });
+  };
+}
+
 function render(payload: BasePayload): void {
+  const restore = rendered && payload === current ? keepPlace() : undefined;
   current = payload;
   rendered = true;
   currentResult = undefined;
@@ -420,6 +482,8 @@ function render(payload: BasePayload): void {
     options = {};
   }
 
+  laidOut = root.clientWidth || 0;
+  setChartWidth(laidOut);
   let drawn: ViewResult | undefined;
   try {
     drawn = renderView(payload, options);
@@ -482,7 +546,7 @@ function render(payload: BasePayload): void {
       actions.push({
         id: "svg",
         label: "Download chart SVG",
-        run: (c) => c.download("iwac-chart.svg", "image/svg+xml", chartSvg(root, result, payload)),
+        run: (c) => c.download("iwac-chart.svg", "image/svg+xml", exportSvg(payload)),
       });
   }
   if (history.length)
@@ -551,13 +615,7 @@ function render(payload: BasePayload): void {
   }
 
   root.innerHTML = `
-    <header>
-      <h1 tabindex="-1">${esc(result.title)}</h1>
-      ${result.subtitle ? `<p class="totals">${esc(result.subtitle)}</p>` : ""}
-      ${result.chips === undefined ? "" : `<div class="chips">${chips(result.chips)}</div>`}
-    </header>
-    ${transientError ? `<p class="warn" role="alert">${esc(transientError)}</p>` : ""}
-    <div class="chart">${result.body}</div>
+    ${figure(result)}
     ${notes}
     ${
       actions.length
@@ -575,25 +633,50 @@ function render(payload: BasePayload): void {
   currentActions = actions;
 
   result.wire?.(root, ctx);
-  root.querySelectorAll<SVGElement>("[data-key]").forEach((el) => {
-    el.setAttribute("tabindex", "0");
-    el.setAttribute("role", "button");
-    el.setAttribute(
-      "aria-label",
-      el.querySelector("title")?.textContent ?? el.getAttribute("data-key") ?? "Inspect sources",
-    );
-    el.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      }
-    });
-  });
+  prepareMarks(root);
+  restore?.();
   if (canShareContext()) {
     contextSync.publish(snapshot);
     showContextStatus();
   }
 }
+
+// One listener each for every mark of every chart, now and after any redraw:
+// `root` outlives its contents, and the view's `onMark` says what a mark opens.
+function openMark(el: SVGElement): void {
+  currentResult?.onMark?.(el.getAttribute("data-key") ?? "", el.getAttribute("data-key2") ?? undefined, ctx);
+}
+
+root.addEventListener("click", (event) => {
+  const el = markAt(event.target);
+  if (!el) return;
+  rove(el);
+  openMark(el);
+});
+
+root.addEventListener("keydown", (event) => {
+  const el = markAt(event.target);
+  if (!el || event.ctrlKey || event.metaKey || event.altKey) return;
+  const next = neighbour(el, event.key);
+  if (event.key === "Enter" || event.key === " ") openMark(el);
+  else if (next) {
+    rove(next);
+    next.focus?.();
+  } else return;
+  event.preventDefault();
+});
+
+// Charts are laid out for the page's width, so a real change of width (rotating
+// a phone, opening the side panel, fullscreen) redraws them. A scrollbar coming
+// or going does not count, or the redraw could undo its own cause.
+let relayout: ReturnType<typeof setTimeout> | undefined;
+new ResizeObserver(() => {
+  clearTimeout(relayout);
+  relayout = setTimeout(() => {
+    const width = root.clientWidth;
+    if (currentResult && width > 0 && Math.abs(width - laidOut) > 24) render(current);
+  }, 100);
+}).observe(root);
 
 // -----------------------------------------------------------------------------
 // Tools for the assistant (appTools.ts)
@@ -637,29 +720,12 @@ async function act(work: () => unknown): Promise<ViewToolResult> {
   return viewState();
 }
 
-function markElements(): SVGElement[] {
-  return [...root.querySelectorAll<SVGElement>("[data-key]")];
-}
-
-/**
- * A mark's key for the view tools. Every cell of a heatmap row (and every band
- * of a stacked bar) shares its `data-key`, so a mark that also carries
- * `data-key2` is keyed by the pair, as JSON; keyed by `data-key` alone, only
- * the first cell of each row could be listed or opened.
- */
-function markKey(el: Element): string | null {
-  const key = el.getAttribute("data-key");
-  if (!key) return null;
-  const key2 = el.getAttribute("data-key2");
-  return key2 === null ? key : JSON.stringify([key, key2]);
-}
-
 registerViewTools(app, {
   describe: viewState,
   marks: () => {
     const seen = new Set<string>();
     const marks: { key: string; label: string }[] = [];
-    for (const el of markElements()) {
+    for (const el of marksIn(root)) {
       const key = markKey(el);
       if (!key || seen.has(key)) continue;
       seen.add(key);
@@ -680,7 +746,7 @@ registerViewTools(app, {
     return act(() => action.run(ctx));
   },
   openMark(requested) {
-    const elements = markElements();
+    const elements = marksIn(root);
     const key = resolveMarkKey(elements.map(markKey).filter((k): k is string => k !== null), requested);
     const el = key === undefined ? undefined : elements.find((candidate) => markKey(candidate) === key);
     if (!el) return Promise.resolve({ text: `No chart mark "${requested}" in this view; call describe_view.`, isError: true });

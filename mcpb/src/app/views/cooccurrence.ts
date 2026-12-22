@@ -12,7 +12,7 @@ import type { CooccurrencePayload } from "../../viewContract.js";
 // the colour scale and reports it separately.
 import { csv, empty, panels, type ViewOptions, type ViewResult } from "../shell.js";
 import { forceGraph, heatmapMatrix, horizontalBar } from "../svg.js";
-import { clip, fmtInt } from "../theme.js";
+import { clip, fmtInt, sentence } from "../theme.js";
 
 /**
  * Edges worth drawing in the network. A complete graph over 15 values is 105
@@ -65,7 +65,6 @@ export function cooccurrenceView(p: CooccurrencePayload, options: ViewOptions = 
         cols: values,
         values: offDiagonal,
         clickable: true,
-        gutter: 150,
         cell: values.length > 20 ? 20 : 26,
         ariaLabel: `${field} co-occurrence`,
       });
@@ -73,15 +72,14 @@ export function cooccurrenceView(p: CooccurrencePayload, options: ViewOptions = 
   const pairs = (p.top_pairs ?? []).filter((x) => (x.count ?? 0) > 0);
   const pairChart = pairs.length
     ? horizontalBar({
-        items: pairs.map((x) => ({ label: `${clip(x.a ?? "", 18)} + ${clip(x.b ?? "", 18)}`, value: x.count ?? 0 })),
-        gutter: 250,
-        width: 620,
+        items: pairs.map((x) => ({ label: `${clip(x.a ?? "", 24)} + ${clip(x.b ?? "", 24)}`, value: x.count ?? 0 })),
+        gutter: 300,
         ariaLabel: "Strongest co-occurring pairs",
       })
     : "";
 
   return {
-    title: `${field} co-occurrence`,
+    title: `${sentence(field)} co-occurrence`,
     subtitle: `top ${values.length} values · ${fmtInt(p.total_matches ?? 0)} items in scope`,
     chips: p.filters,
     body: panels([
@@ -121,17 +119,11 @@ export function cooccurrenceView(p: CooccurrencePayload, options: ViewOptions = 
           ),
       },
     ],
-    wire(root, ctx) {
-      root.querySelectorAll<SVGElement>(".hit[data-key]").forEach((el) => {
-        el.addEventListener("click", () => {
-          const value = el.getAttribute("data-key");
-          if (!value || !p.field) return;
-          let selection = narrowSelection(selectionFrom(p.filters), p.field, value);
-          const second = el.getAttribute("data-key2");
-          if (second) selection = narrowSelection(selection, p.field, second);
-          void ctx.run("get_temporal_distribution", { subset: p.subset ?? "articles", ...selection });
-        });
-      });
+    onMark(value, second, ctx) {
+      if (!value || !p.field) return;
+      let selection = narrowSelection(selectionFrom(p.filters), p.field, value);
+      if (second) selection = narrowSelection(selection, p.field, second);
+      void ctx.run("get_temporal_distribution", { subset: p.subset ?? "articles", ...selection });
     },
   };
 }

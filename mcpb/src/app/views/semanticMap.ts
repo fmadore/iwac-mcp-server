@@ -15,6 +15,7 @@ import type { SemanticMapPayload } from "../../viewContract.js";
 import { csv, empty, type ViewResult } from "../shell.js";
 import { legend, scatter } from "../svg.js";
 import { fmtInt, fmtPct } from "../theme.js";
+import { fieldTitle } from "./field.js";
 
 /**
  * Below this, the two axes describe so little that reading distances off the
@@ -71,7 +72,7 @@ export function semanticMapView(p: SemanticMapPayload): ViewResult {
     subtitle:
       `${fmtInt(p.projected ?? points.length)} of ${fmtInt(p.total_matches ?? 0)} items projected · ` +
       `these two axes carry ${fmtPct(captured)} of the variance`,
-    chips: { ...p.filters, coloured_by: p.color_by },
+    chips: { ...p.filters, coloured_by: p.color_by && fieldTitle(p.color_by) },
     body,
     notes: [
       `PC1 carries ${fmtPct(explained[0] ?? 0)} and PC2 ${fmtPct(explained[1] ?? 0)} of the variance.` +
@@ -83,16 +84,12 @@ export function semanticMapView(p: SemanticMapPayload): ViewResult {
         "it is not the semantic landscape published on islam.zmo.de and should not be compared to it.",
       p.note,
       counts.size > groups.length
-        ? `${counts.size - groups.length} smaller ${p.color_by ?? "group"} values are drawn in grey; ` +
+        ? `${fmtInt(counts.size - groups.length)} smaller groups are drawn in grey; ` +
           `filter to compare them.`
         : null,
     ],
-    wire(root, ctx) {
-      root.querySelectorAll<SVGElement>("[data-key]").forEach((el) => {
-        el.addEventListener("click", () => {
-          void ctx.run("fetch", { id: `${p.subset ?? "articles"}:${el.getAttribute("data-key")}` });
-        });
-      });
+    onMark(id, _key2, ctx) {
+      void ctx.run("fetch", { id: `${p.subset ?? "articles"}:${id}` });
     },
     actions: [
       {

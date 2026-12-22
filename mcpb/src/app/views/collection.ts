@@ -9,7 +9,7 @@ import type { CollectionPayload } from "../../viewContract.js";
 // full text is a different corpus from 12,287 articles.
 import { csv, empty, panels, type ViewResult } from "../shell.js";
 import { gauge, treemap } from "../svg.js";
-import { fmtInt, fmtPct } from "../theme.js";
+import { fmtInt, fmtPct, sentence } from "../theme.js";
 
 export function collectionView(p: CollectionPayload): ViewResult {
   const counts = p.subset_counts ?? {};
@@ -41,7 +41,7 @@ export function collectionView(p: CollectionPayload): ViewResult {
       (coverage.length
         ? panels(
             coverage.map(([subset, c]) => ({
-              title: subset,
+              title: sentence(subset),
               body: gauge({
                 value: (c.with_fulltext ?? 0) / (c.total ?? 1),
                 // Prefer the tool's own rounded percent: a reader looking at
@@ -50,9 +50,10 @@ export function collectionView(p: CollectionPayload): ViewResult {
                   c.percent === undefined ? fmtPct((c.with_fulltext ?? 0) / (c.total ?? 1)) : `${c.percent}%`
                 } full text`,
                 caption: `${fmtInt(c.with_fulltext ?? 0)} / ${fmtInt(c.total ?? 0)}`,
-                width: 240,
+                width: 200,
               }),
             })),
+            "small",
           )
         : ""),
     notes: [
@@ -78,16 +79,11 @@ export function collectionView(p: CollectionPayload): ViewResult {
           ),
       },
     ],
-    wire(root, ctx) {
-      root.querySelectorAll<SVGElement>(".hit[data-key]").forEach((el) => {
-        el.addEventListener("click", () => {
-          const subset = el.getAttribute("data-key");
-          // `index` has no pub_date — its first/last_occurrence mean something
-          // else entirely — so it is deliberately not a temporal drill-down.
-          if (subset === "index") void ctx.run("explore_corpus", { subset, mode: "items" });
-          else if (subset) void ctx.run("get_temporal_distribution", { subset });
-        });
-      });
+    onMark(subset, _key2, ctx) {
+      // `index` has no pub_date — its first/last_occurrence mean something
+      // else entirely — so it is deliberately not a temporal drill-down.
+      if (subset === "index") void ctx.run("explore_corpus", { subset, mode: "items" });
+      else if (subset) void ctx.run("get_temporal_distribution", { subset });
     },
   };
 }

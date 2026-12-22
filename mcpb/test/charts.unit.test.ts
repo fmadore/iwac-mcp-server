@@ -10,8 +10,10 @@ import {
   donut,
   forceGraph,
   gantt,
+  gauge,
   heatmapMatrix,
   horizontalBar,
+  pairedBars,
   scatter,
   squarify,
   ticks,
@@ -20,7 +22,13 @@ import {
 import { BASEMAP, BASEMAP_BOUNDS } from "../src/app/basemap.js";
 import { project2d } from "../src/pca.js";
 import { csv, csvCell } from "../src/app/shell.js";
-import { fmtInt, fmtShare, THOUSANDS_SEP } from "../src/app/theme.js";
+import { fit, fmtInt, fmtShare, setChartWidth, textWidth, THOUSANDS_SEP } from "../src/app/theme.js";
+import { axisTicks, timeAxis } from "../src/app/timeAxis.js";
+import { lunarView } from "../src/app/views/lunar.js";
+import { placesView } from "../src/app/views/places.js";
+import { attentionView, comparisonView } from "../src/app/views/research.js";
+import { sentimentView } from "../src/app/views/sentiment.js";
+import type { ViewResult } from "../src/app/shell.js";
 import { carryFilters, temporalView } from "../src/app/views/temporal.js";
 import { topicsView } from "../src/app/views/topics.js";
 import { VIEWS } from "../src/app/views/index.js";
@@ -126,6 +134,80 @@ describe("chart kernel", () => {
     assert.ok(svg.includes("75%"), "slice tooltip should carry the share");
   });
 
+  it("donut draws a ring for a single 100% slice", () => {
+    for (const slices of [[{ label: "Neutre", value: 7 }], [{ label: "Neutre", value: 99999 }, { label: "Positif", value: 1 }]]) {
+      const d = /<path d="([^"]+)"/.exec(donut({ slices }))?.[1] ?? "";
+      const arcs = [...d.matchAll(/M ([\d.]+) ([\d.]+) A [\d.]+ [\d.]+ 0 [01] 1 ([\d.]+) ([\d.]+)/g)];
+      for (const [, x0, y0, x1, y1] of arcs) assert.ok(x0 !== x1 || y0 !== y1, `zero-length arc: ${d}`);
+      assert.match(d, /a 89 89 0 1 0 178 0/, "the full ring is not two half circles");
+    }
+  });
+
+  it("count axes step by whole numbers and never repeat a label", () => {
+    assert.deepEqual(ticks(1, 4, true).values, [0, 1]);
+    assert.deepEqual(ticks(9, 4, true).values, [0, 5, 10]);
+    const labels = (svg: string) => [...svg.matchAll(/class="tick" text-anchor="end">([^<]+)</g)].map((m) => m[1]);
+    assert.deepEqual(labels(columns({ categories: ["2000"], series: [{ label: "n", values: [1] }] })), ["0", "1"]);
+    const rounded = labels(columns({ categories: ["2000"], series: [{ label: "n", values: [1] }], format: (v) => v.toFixed(0) }));
+    assert.equal(new Set(rounded).size, rounded.length, `repeated tick labels: ${rounded}`);
+  });
+
+  it("ranked bars share one hue and keep the whole row as the target", () => {
+    const svg = horizontalBar({ items: [{ label: "a", value: 3 }, { label: "b", value: 2 }, { label: "c", value: 1 }], clickable: true });
+    const fills = new Set([...svg.matchAll(/ fill="(#[0-9a-f]{6})"/g)].map((m) => m[1]));
+    assert.equal(fills.size, 1);
+    assert.equal((svg.match(/<g class="hit" data-key="[abc]"><title>[^<]+<\/title><rect x="0"/g) ?? []).length, 3);
+  });
+
+  // No layout engine here, so widths are the kernel's own estimate, which errs wide.
+  it("keeps every horizontal label inside its chart, at any page width", () => {
+    const long = "mistral-small-2603 ↔ deepseek-v4-flash-0731";
+    for (const width of [292, 360, 732, 1200]) {
+      setChartWidth(width);
+      const drawn = {
+        horizontalBar: horizontalBar({ items: [{ label: long, value: 9070 }, { label: "b", value: 1 }], format: (v) => `${fmtInt(v)} (74.9%)` }),
+        pairedBars: pairedBars({ categories: [long], series: [{ label: "A", values: [100] }, { label: "B", values: [0] }], format: fmtShare }),
+        gauge: gauge({ value: 0.45, label: "45% full text", caption: "7 546 / 16 715", width: 200 }),
+        columns: columns({ categories: ["2000", "2001"], series: [{ label: "n", values: [3, 9] }], reference: { value: 6, label: "even split" } }),
+      };
+      for (const [name, svg] of Object.entries(drawn)) {
+        const [, w = 0, h = 0] = (/viewBox="0 0 (\d+) (\d+)"/.exec(svg) ?? []).map(Number);
+        for (const m of svg.matchAll(/<text x="([\d.-]+)" y="([\d.-]+)"([^>]*)>([^<]*)/g)) {
+          const x = Number(m[1]);
+          const len = textWidth(m[4] ?? "");
+          const left = m[3]?.includes('"end"') ? x - len : m[3]?.includes('"middle"') ? x - len / 2 : x;
+          assert.ok(left >= 0 && left + len <= w + 1, `${name} at ${width}: "${m[4]}" spans ${left}..${left + len} of ${w}`);
+          assert.ok(Number(m[2]) >= 9 && Number(m[2]) <= h, `${name}: "${m[4]}" is cut at the top or bottom`);
+        }
+      }
+    }
+    setChartWidth(0);
+  });
+
+  it("is laid out for the page's width instead of shrinking to it", () => {
+    const width = () => Number(/viewBox="0 0 (\d+)/.exec(columns({ categories: ["2000"], series: [{ label: "n", values: [1] }] }))?.[1]);
+    setChartWidth(362);
+    assert.equal(width(), 362);
+    setChartWidth(0);
+    assert.equal(width(), 900, "an unknown width is the export's width");
+  });
+
+  it("fits labels by width, not by character count", () => {
+    assert.equal(fit("Lilli", 40), "Lilli");
+    assert.ok(textWidth(fit("Ouagadougou et Bobo-Dioulasso", 80)) <= 80);
+    assert.ok(fit("Ouagadougou et Bobo-Dioulasso", 80).endsWith("…"));
+  });
+
+  it("heatmap labels have room and inert cells carry no key", () => {
+    const svg = heatmapMatrix({
+      rows: ["a"], cols: ["b", "Pluralisme religieux"], values: [[1, 2]], clickable: (_r, c) => c === "b",
+    });
+    assert.equal((svg.match(/data-key=/g) ?? []).length, 1);
+    const w = Number(/viewBox="0 0 (\d+)/.exec(svg)?.[1]);
+    const x = Number([...svg.matchAll(/<text x="([\d.]+)"[^>]*rotate/g)].at(-1)?.[1]);
+    assert.ok(x + textWidth("Pluralisme religieux") * Math.SQRT1_2 <= w, "the last slanted label leaves the chart");
+  });
+
   it("donut and treemap return nothing rather than an empty frame", () => {
     assert.equal(donut({ slices: [] }), "");
     assert.equal(treemap({ items: [] }), "");
@@ -151,6 +233,8 @@ describe("chart kernel", () => {
     assert.equal(csv([["year", "count"], [1999, 3]]), "year,count\r\n1999,3");
     assert.equal(csvCell('Le "Soir", Cotonou'), '"Le ""Soir"", Cotonou"');
     assert.equal(csvCell("=1+1"), "'=1+1");
+    assert.equal(csvCell("-1+1"), "'-1+1");
+    assert.equal(csvCell(-0.1234), "-0.1234", "a negative number must stay a number");
     assert.equal(csvCell(null), "");
   });
 
@@ -179,8 +263,8 @@ describe("chart kernel", () => {
   it("a chart with clickable marks is a group, a static chart an img", () => {
     const clickable = horizontalBar({ items: [{ label: "A", value: 1 }], clickable: true, ariaLabel: "x" });
     const static_ = horizontalBar({ items: [{ label: "A", value: 1 }], ariaLabel: "x" });
-    assert.match(clickable, /^<svg[^>]* role="group"/);
-    assert.match(static_, /^<svg[^>]* role="img"/);
+    assert.match(clickable, /<svg[^>]* role="group"/);
+    assert.match(static_, /<svg[^>]* role="img"/);
   });
 
   it("the temporal view carries filters forward and discloses undated items", () => {
@@ -194,7 +278,7 @@ describe("chart kernel", () => {
       undated_count: 2,
       distribution: { 1999: 3, 2000: 5 },
     });
-    assert.match(result.title, /articles per year/);
+    assert.match(result.title, /Articles per year/);
     assert.ok(result.body.includes("<svg"));
     assert.ok(result.notes?.some((n) => typeof n === "string" && n.includes("no usable date")));
     // Null filters must not travel back to the server as explicit nulls.
@@ -385,18 +469,8 @@ describe("topics view", () => {
     const keys = [...view.body.matchAll(/data-key="([^"]+)"/g)].map((m) => String(m[1]).replace(/&#34;|&quot;/g, '"'));
     assert.deepEqual(keys, ["0@lda-sha256:fr", "0@lda-sha256:en"], "two topics sharing an id need two keys");
     const runs: Record<string, unknown>[] = [];
-    const marks = keys.map((key) => {
-      let onClick: (() => void) | undefined;
-      return {
-        getAttribute: () => key,
-        addEventListener: (_: string, fn: () => void) => (onClick = fn),
-        click: () => onClick?.(),
-      };
-    });
-    const root = { querySelectorAll: () => marks } as unknown as HTMLElement;
     const ctx = { run: (_tool: string, args: Record<string, unknown>) => void runs.push(args) };
-    view.wire?.(root, ctx as never);
-    for (const m of marks) m.click();
+    for (const key of keys) view.onMark?.(key, undefined, ctx as never);
     assert.deepEqual(
       runs.map((r) => (r.exact as Record<string, string[]>) ?? {}).sort((a, b) => String(a.topic_model).localeCompare(String(b.topic_model))),
       [
@@ -424,5 +498,139 @@ describe("describe_view mark keys", async () => {
     assert.equal(resolveMarkKey(keys, listedMarkKey(long("a"))), long("a"));
     assert.equal(resolveMarkKey(keys, "Togo"), undefined);
     assert.equal(resolveMarkKey([long("a"), long("b")], listedMarkKey(long("a"))), undefined);
+  });
+});
+
+describe("time axes", () => {
+  it("fills the years and months nothing was found in", () => {
+    assert.deepEqual(timeAxis(["1975", "1978"]).buckets, ["1975", "1976", "1977", "1978"]);
+    assert.deepEqual(timeAxis(["1999-11", "2000-02"]).buckets, ["1999-11", "1999-12", "2000-01", "2000-02"]);
+  });
+
+  it("keeps undated and interval buckets off the axis", () => {
+    const axis = timeAxis(["(undated)", "2001", "2003", "2001/2004"]);
+    assert.deepEqual(axis.buckets, ["2001", "2002", "2003"]);
+    assert.deepEqual(axis.other, ["(undated)", "2001/2004"]);
+  });
+
+  it("does not draw a thousand empty years for one bad date, and says so", () => {
+    const axis = timeAxis(["0997", "1990"]);
+    assert.deepEqual(axis.buckets, ["0997", "1990"]);
+    assert.match(axis.note ?? "", /empty years are skipped/);
+    assert.deepEqual(timeAxis([]), { buckets: [], other: [] });
+  });
+
+  it("labels round years and Januaries", () => {
+    const years = Array.from({ length: 66 }, (_, i) => String(1961 + i));
+    assert.deepEqual(axisTicks(years, 14).filter(Boolean).slice(0, 3), ["1965", "1970", "1975"]);
+    const months = timeAxis(["1995-03", "2004-07"]).buckets;
+    assert.deepEqual(axisTicks(months, 14).filter(Boolean).slice(0, 2), ["1996", "1997"]);
+    assert.deepEqual(axisTicks(["1998", "1999"], 14), ["1998", "1999"]);
+  });
+
+  it("the temporal view spaces years evenly but exports only what the server sent", async () => {
+    const view = temporalView({ view: "temporal", subset: "articles", distribution: { 1975: 1, 1978: 2 } });
+    assert.deepEqual([...view.body.matchAll(/text-anchor="middle">(\d{4})</g)].map((m) => m[1]), ["1975", "1976", "1977", "1978"]);
+    assert.equal(await downloadCsv(view), "year,count\r\n1975,1\r\n1978,2");
+  });
+});
+
+/** The text a view's CSV button hands to the host. */
+async function downloadCsv(view: ViewResult): Promise<string> {
+  let out = "";
+  const ctx = {
+    download: (_name: string, _type: string, text: string) => {
+      out = text;
+    },
+  };
+  await view.actions?.find((a) => a.id === "csv")?.run(ctx as never);
+  return out;
+}
+
+const noteText = (view: ViewResult): string => (view.notes ?? []).filter((n) => typeof n === "string").join("\n");
+
+describe("view design rules", () => {
+  it("grouping by newspaper folds the tail into one disclosed band", () => {
+    const distribution_by_group = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`Journal ${i}`, { 2000: 100 - i }]));
+    const view = temporalView({ view: "temporal", group_by: "newspaper", distribution_by_group });
+    assert.equal((view.body.match(/class="swatch"/g) ?? []).length, 13);
+    // 28 groups of 88 down to 61.
+    assert.ok(view.body.includes(`Other (28): ${fmtInt(2086)}`), "the folded band does not hold the tail's total");
+    assert.match(noteText(view), /12 largest groups.*all 40/s);
+    assert.ok(view.body.includes("Journal 39"), "the data table lost a folded group");
+  });
+
+  it("shares of several groups get a panel each, on one scale", () => {
+    const view = temporalView({
+      view: "temporal", group_by: "country", normalize_by: "scope",
+      distribution_by_group: { A: { 2000: 1 }, B: { 2000: 2 }, C: { 2000: 8 } },
+      denominators: { A: { 2000: 10 }, B: { 2000: 10 }, C: { 2000: 10 } },
+    });
+    assert.equal((view.body.match(/<svg/g) ?? []).length, 3);
+    assert.equal((view.body.match(/>80%</g) ?? []).length, 3, "panels are on different scales");
+  });
+
+  it("lunar panels highlight their own peaks", () => {
+    const flat = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [String(i + 1).padStart(2, "0"), 10]));
+    const view = lunarView({
+      view: "lunar", group_by: "country", total_matches: 300,
+      distribution_by_group: { Benin: { ...flat, "09": 90 }, Togo: { ...flat, "02": 70 } },
+    });
+    const panels = view.body.split('<div class="panel">').slice(1);
+    const labels = panels.map((p) => [...p.matchAll(/class="barlbl"[^>]*>([^<]+)</g)].map((m) => m[1]));
+    assert.ok(labels[0]?.includes("90") && !labels[0].includes("70"), `${labels[0]}`);
+    assert.ok(labels[1]?.includes("70") && !labels[1].includes("90"), `${labels[1]}`);
+  });
+
+  it("the places CSV says why a place is off the map", async () => {
+    const csvText = await downloadCsv(placesView({
+      view: "places",
+      places: [
+        { place: "Lomé", count: 3, lat: 6.13, lng: 1.22 },
+        { place: "Togo", count: 5, lat: 8, lng: 1 },
+        { place: "La Mecque", count: 2, lat: 21.42, lng: 39.83 },
+      ],
+      ungeocoded: [{ place: "Riviera Golf", count: 1 }],
+    }));
+    assert.match(csvText, /Lomé,3,6\.13,1\.22,yes/);
+    assert.match(csvText, /Togo,5,8,1,no \(country level\)/);
+    assert.match(csvText, /La Mecque,.*,no \(off frame\)/);
+    assert.match(csvText, /Riviera Golf,1,,,no \(not geocoded\)/);
+  });
+
+  it("a comparison names its two selections and its fields", () => {
+    const view = comparisonView({
+      view: "comparison", subset: "articles", filters: {}, total_matches: 3, overlap: 0,
+      selections: [{ label: "A", filters: { country: "Benin" }, total: 2 }, { label: "B", filters: { keyword: "hadj" }, total: 1 }],
+      rows: [{ selection: "A", field: "lda_topic_id", value: "14: coopération", count: 1, share: 0.5 }],
+      temporal: {
+        normalize_by: "corpus", omitted_years: 0, note: "",
+        rows: [
+          { selection: "A", year: "(undated)", count: 4, denominator: 5, share: 0.8 },
+          { selection: "A", year: "2000", count: 2, denominator: 10, share: 0.2 },
+        ],
+      },
+    });
+    assert.ok(view.body.includes("A — country: Benin") && view.body.includes("B — keyword: hadj"), "no legend for A and B");
+    assert.ok(!view.body.includes("lda_topic_id —") && view.body.includes("Topics — share"), "a column id is a heading");
+    assert.ok(!/text-anchor="middle">\(undated\)</.test(view.body), "(undated) is drawn as a year");
+    assert.match(noteText(view), /\(undated\) \(4 selected items\)/);
+  });
+
+  it("attention draws the most-mentioned places and says how many it left out", () => {
+    const rows = Array.from({ length: 60 }, (_, i) => ({ origin: "Benin", destination: `Lieu ${i}`, count: 60 - i, denominator: 100 }));
+    const view = attentionView({ view: "attention", subset: "articles", filters: {}, total_matches: 100, rows, omitted_cells: 2329 }, {});
+    assert.equal((view.body.match(/data-key2=/g) ?? []).length, 24);
+    assert.match(noteText(view), /24 most-mentioned of 60 places/);
+    assert.ok(noteText(view).includes(`${fmtInt(2329)} smaller pairs`));
+    assert.ok(view.body.includes("<td>Lieu 59</td>"), "the data table must keep every pair");
+  });
+
+  it("explains the subjectivity rank in one readable sentence", () => {
+    const view = sentimentView({
+      view: "sentiment", model: "m", total_articles: 1, polarity_distribution: { Neutre: 1 },
+      subjectivity: { distribution: { Mixte: 1 }, mean_rank: 3, median_rank: 3, rank_scale: "1 = Très objectif … 5 = Très subjectif; derived here, not stored" },
+    });
+    assert.ok(noteText(view).includes("averaged (1 = Très objectif … 5 = Très subjectif): mean rank 3, median 3."));
   });
 });

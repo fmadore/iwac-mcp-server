@@ -28,6 +28,7 @@ import { addAggregateCases } from "./app/cases-aggregates.mjs";
 import { addMapCases } from "./app/cases-maps.mjs";
 import { viewSplitChecks } from "./app/view-split.mjs";
 import { interactionChecks } from "./app/interactions.mjs";
+import { markAndRedrawChecks } from "./app/marks-redraw.mjs";
 import { selectionExportHostChecks } from "./app/selection-export-host.mjs";
 
 await withFixtureScope(async (fixtures) => {
@@ -140,6 +141,12 @@ await withFixtureScope(async (fixtures) => {
     URL,
     TextEncoder,
     TextDecoder,
+    // linkedom has no XMLSerializer; Chromium checks the real one.
+    XMLSerializer: class {
+      serializeToString(node) {
+        return node.outerHTML;
+      }
+    },
   };
   sandbox.globalThis = sandbox;
   sandbox.self = windowShim;
@@ -329,6 +336,7 @@ await withFixtureScope(async (fixtures) => {
   const ui = { fail, dom, rootEl, elements, outbound, documentElement, deliver, take, flush, renderPayload, BASE, press, answer };
   await interactionChecks(ui);
   await selectionExportHostChecks(ui);
+  await markAndRedrawChecks(ui);
 
   console.log(reporter.failures() ? `\n${reporter.failures()} APP CHECK(S) FAILED` : "\nALL APP CHECKS PASSED");
   process.exitCode = reporter.failures() ? 1 : 0;

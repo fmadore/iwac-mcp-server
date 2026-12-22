@@ -87,7 +87,7 @@ export async function interactionChecks({ fail, dom, rootEl, elements, outbound,
       if (!text.includes("2003,5")) fail("CSV is missing a data row");
       deliver({ jsonrpc: "2.0", id: call.id, result: {} });
       await flush();
-      if (elements.get("act-csv")?.disabled || elements.get("act-csv")?.textContent !== "Download CSV")
+      if (elements.get("act-csv")?.hasAttribute("aria-disabled") || elements.get("act-csv")?.textContent !== "Download CSV")
         fail("successful CSV download left its action disabled or busy");
       const repeat = await press("act-csv", "ui/download-file");
       if (repeat) { deliver({ jsonrpc: "2.0", id: repeat.id, result: {} }); await flush(); }
@@ -116,7 +116,8 @@ export async function interactionChecks({ fail, dom, rootEl, elements, outbound,
       ],
     });
     const mark = rootEl.querySelector('[data-key="8"]');
-    if (mark?.getAttribute("tabindex") !== "0") fail("topic mark missing or inaccessible");
+    if (mark?.getAttribute("tabindex") !== "-1" || mark.getAttribute("role") !== "button")
+      fail("topic mark missing or not a button");
     outbound.length = 0;
     const key = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
     key.key = "Enter";
@@ -152,7 +153,7 @@ export async function interactionChecks({ fail, dom, rootEl, elements, outbound,
       ],
     });
     outbound.length = 0;
-    rootEl.querySelector('[data-key="Lomé"][data-key2="Cotonou"]')?.dispatchEvent(new dom.window.Event("click"));
+    rootEl.querySelector('[data-key="Lomé"][data-key2="Cotonou"]')?.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
     await flush();
     const call = take((m) => m.method === "tools/call");
     if (
@@ -258,7 +259,7 @@ export async function interactionChecks({ fail, dom, rootEl, elements, outbound,
     });
     const cell = rootEl.querySelector('[data-key="Le Pays"][data-key2="2003"]');
     outbound.length = 0;
-    cell?.dispatchEvent(new dom.window.Event("click"));
+    cell?.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
     await flush();
     const call = take((m) => m.method === "tools/call");
     if (
@@ -274,7 +275,7 @@ export async function interactionChecks({ fail, dom, rootEl, elements, outbound,
   {
     for (const [view, rowsKey, countKey, subset] of [["newspapers","newspapers","article_count","articles"],["periodicals","periodicals","issue_count","publications"]]) {
       await renderPayload({view,country_filter:"Benin",[rowsKey]:[{newspaper:"Same title",country:"Benin",[countKey]:3,earliest_year:2000,latest_year:2003}]});
-      outbound.length=0; rootEl.querySelector(".hit[data-key]")?.dispatchEvent(new dom.window.Event("click")); await flush();
+      outbound.length=0; rootEl.querySelector(".hit[data-key]")?.dispatchEvent(new dom.window.Event("click", { bubbles: true })); await flush();
       const call=take(m=>m.method==="tools/call");
       if (call?.params.arguments.subset!==subset || call.params.arguments.country!=="Benin" || call.params.arguments.exact?.newspaper?.[0]!=="Same title") fail(`${view} lost exact outlet/country scope`);
       if (call) await answer(call,BASE);
