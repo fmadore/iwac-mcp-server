@@ -176,8 +176,7 @@ async function ensureFiles(files: PinnedFile[]): Promise<void> {
       if (await present(file)) continue; // another process finished it while we waited
       const url = `https://huggingface.co/${EXPORT_REPO}/resolve/${EXPORT_REVISION}/${file.path}`;
       console.error(`[iwac] downloading ${EXPORT_REPO}/${file.path} (${Math.round(file.size / 1e6)} MB)`);
-      const signal = requestSignal() ?? AbortSignal.timeout(30 * 60_000);
-      await downloadVerified(url, path.join(exportDir(), file.path), file, signal);
+      await downloadVerified(url, path.join(exportDir(), file.path), file);
     }
   });
 }
@@ -223,7 +222,7 @@ function encoder(): Promise<EncoderWorker> {
     const forget = () => {
       if (loading?.encoder === job) loading = undefined;
     };
-    const job = runSharedWork(() => loadEncoder(dtype, forget));
+    const job = runSharedWork(() => loadEncoder(dtype, forget), { untimed: true });
     loading = { key, encoder: job };
     job.catch(forget);
     // A changed configuration (only tests change it) replaces the worker.

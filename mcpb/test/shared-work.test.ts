@@ -5,7 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 import { config, type Subset } from "../src/config.js";
-import { ownerIsGone, withCacheLock } from "../src/cacheLock.js";
+import { lockTiming, ownerIsGone, reclaim, withCacheLock } from "../src/cacheLock.js";
 import { redactCredentials } from "../src/http.js";
 import {
   allowDirectoriesForTests,
@@ -317,6 +317,51 @@ test("a cache lock left by a stopped process on this host is reclaimed; a live o
     assert.equal(ownerIsGone({ ...dead, pid: process.ppid }), false);
     assert.equal(ownerIsGone(undefined), false);
   } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("reclaiming puts back a lock that a live process took in between", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "iwac-reclaim-race-"));
+  const lock = path.join(directory, ".iwac-write-lock");
+  const stale = { pid: 2 ** 30, host: os.hostname(), boot: "earlier", started_at: "2026-01-01T00:00:00Z" };
+  const fresh = { ...stale, pid: process.pid, boot: "now" };
+  try {
+    await fs.mkdir(lock);
+    await fs.writeFile(path.join(lock, "owner.json"), JSON.stringify(fresh));
+    await reclaim(lock, stale);
+    assert.deepEqual(await fs.readdir(directory), [".iwac-write-lock"]);
+    assert.deepEqual(JSON.parse(await fs.readFile(path.join(lock, "owner.json"), "utf8")), fresh);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a waiter outlasts a lock that shows life, and gives up on a silent one or past its own limit", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "iwac-lock-wait-"));
+  const original = { ...lockTiming };
+  Object.assign(lockTiming, { heartbeatMs: 50, silentMs: 500 });
+  const held = deferred(), release = deferred();
+  try {
+    const holder = withCacheLock(directory, async () => {
+      held.resolve();
+      await release.promise;
+    });
+    await held.promise;
+    await assert.rejects(withCacheLock(directory, async () => "ran", { maxWaitMs: 100 }), /still updating the cache/);
+    // Three times the silence limit, but the holder keeps beating.
+    setTimeout(() => release.resolve(), 1_500);
+    assert.equal(await withCacheLock(directory, async () => "ran"), "ran");
+    await holder;
+
+    // Another host's lock: not ours to judge dead, but it never beats.
+    const lock = path.join(directory, ".iwac-write-lock");
+    await fs.mkdir(lock);
+    await fs.writeFile(path.join(lock, "owner.json"), JSON.stringify({ pid: 1, host: "elsewhere", boot: "b" }));
+    await assert.rejects(withCacheLock(directory, async () => "ran"), /remove this lock directory/);
+    assert.ok(await fs.stat(lock), "an uncertain lock is never removed");
+  } finally {
+    Object.assign(lockTiming, original);
     await fs.rm(directory, { recursive: true, force: true });
   }
 });

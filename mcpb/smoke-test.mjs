@@ -594,7 +594,7 @@ await call("get_semantic_map", { limit: 200, color_by: "country" }, {
 // only the live dataset shows the worst case: each once passed 20,000 tokens.
 await call("get_temporal_distribution", { granularity: "month", group_by: "newspaper", normalize_by: "scope" }, {
   structured: true,
-  check: (p, body) => (body.length < 45_000 ? null : `${body.length} characters is past the response budget`),
+  check: (_p, body) => (body.length < 45_000 ? null : `${body.length} characters is past the response budget`),
 });
 await call("get_semantic_map", { limit: 2000, color_by: "subject" }, {
   structured: true,

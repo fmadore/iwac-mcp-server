@@ -65,7 +65,7 @@ async function loadIndex(subset: Subset, embeddingColumn: string): Promise<Embed
   const generation = viewGeneration(subset);
   const cached = _indexCache.get(cacheKey);
   if (cached?.generation === generation) return waitForSharedWork(cached.index);
-  const index = runSharedWork(() => buildIndex(subset, embeddingColumn), requestSnapshots());
+  const index = runSharedWork(() => buildIndex(subset, embeddingColumn), { snapshots: requestSnapshots() });
   index.catch(() => {
     if (_indexCache.get(cacheKey)?.index === index) _indexCache.delete(cacheKey); // allow retry after a failed build
   });

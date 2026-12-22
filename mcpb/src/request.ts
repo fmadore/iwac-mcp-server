@@ -41,16 +41,19 @@ setMaxListeners(0, sharedWorkLifetime.signal);
 
 /** A shared download/index belongs to the process, not its first caller.
  * Index builders can copy a caller's pinned snapshots without inheriting its
- * cancellation or deadline. Each job receives its own mutable snapshot map. */
+ * cancellation or deadline. Each job receives its own mutable snapshot map.
+ *
+ * `untimed` is for work that downloads: a transfer watches for silence itself
+ * (hf.ts transferLimits), and a slow one may rightly take longer than any
+ * limit set here. */
 export function runSharedWork<T>(
   fn: () => Promise<T>,
-  snapshots?: ReadonlyMap<Subset, RequestSnapshot>,
+  options: { snapshots?: ReadonlyMap<Subset, RequestSnapshot>; untimed?: boolean } = {},
 ): Promise<T> {
-  const signal = AbortSignal.any([
-    sharedWorkLifetime.signal,
-    AbortSignal.timeout(15 * 60_000),
-  ]);
-  const job = scope.run({ signal, snapshots: new Map(snapshots) }, async () => {
+  const signal = options.untimed
+    ? sharedWorkLifetime.signal
+    : AbortSignal.any([sharedWorkLifetime.signal, AbortSignal.timeout(15 * 60_000)]);
+  const job = scope.run({ signal, snapshots: new Map(options.snapshots) }, async () => {
     signal.throwIfAborted();
     return fn();
   });
