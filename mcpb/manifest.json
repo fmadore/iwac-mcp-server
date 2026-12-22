@@ -119,7 +119,7 @@
     },
     {
       "name": "get_topic_distribution",
-      "description": "How a filtered set distributes across the precomputed LDA topics (30 for articles, 33 for references), optionally over time, with unclassified items disclosed. Renders as an interactive treemap and stacked timeline in hosts that support MCP Apps."
+      "description": "How a filtered set distributes across the precomputed LDA topics (30 for articles, 20 for publications, 15 for references), optionally over time, with unclassified items disclosed. Renders as an interactive treemap and stacked timeline in hosts that support MCP Apps."
     },
     {
       "name": "get_field_distribution",
