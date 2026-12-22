@@ -199,13 +199,39 @@ test("a map coloured by subject gives each item one tag, not its whole tag list"
 });
 
 test("min_score applies to every neighbour, at the score reported", async () => {
-  await withFixtureScope(async (scope) => {
-    const { client } = await scope.connect({ name: "min-score", stderr: "ignore" });
-    const { neighbours } = await call(client, "get_similar_items", { id: "articles:101" });
+  const check = async (client, source) => {
+    const { neighbours, neighbours_source } = await call(client, "get_similar_items", { id: "articles:101" });
+    assert.equal(neighbours_source, source);
     const cutoff = neighbours[1].score;
     assert.ok(neighbours.at(-1).score < cutoff, "the fixture needs a neighbour below the cutoff");
     const kept = await call(client, "get_similar_items", { id: "articles:101", min_score: cutoff });
     assert.deepEqual(kept.neighbours.map((n) => n.id), neighbours.filter((n) => n.score >= cutoff).map((n) => n.id));
+  };
+  await withFixtureScope(async (scope) => {
+    await check((await scope.connect({ name: "min-score", stderr: "ignore" })).client, "related_articles");
+  });
+  // Without a published list the neighbours are ranked live, by another query.
+  await withEditedFixtures({ articles: (conn) => conn.run("UPDATE edited SET related_articles = NULL") },
+    (client) => check(client, "live"));
+});
+
+test("weighted kappa leaves out Non applicable, which has no place on the scale", async () => {
+  // Luna against Haiku: four pairs on the scale, two outside it.
+  const pairs = { 101: ["Positif", "Positif"], 102: ["Neutre", "Positif"], 103: ["Négatif", "Négatif"],
+    104: ["Neutre", "Neutre"], 105: ["Non applicable", "Non applicable"], 106: ["Non applicable", "Négatif"] };
+  await withEditedFixtures({
+    articles: async (conn) => {
+      for (const [id, [luna, haiku]] of Object.entries(pairs))
+        await conn.run(`UPDATE edited SET gpt_5_6_luna_polarite = '${luna}', claude_haiku_5_5_polarite = '${haiku}' WHERE "o:id" = '${id}'`);
+    },
+  }, async (client) => {
+    const { agreement_matrix: m } = await call(client, "get_sentiment_distribution", {
+      model: "all", compare_models: ["gpt-5-6-luna", "claude-haiku-5-5"],
+    });
+    assert.deepEqual([m.common_scored, m.agreements, m.weighted_n], [6, 4, 4]);
+    // Observed: one pair one step apart. Expected, from the marginals
+    // (Positif 1, Neutre 2, Négatif 1) x (2, 1, 1): 1*1 + 4*1 + 2*2 + 2*1 + 4*2 + 1*1 = 20.
+    assert.equal(m.weighted_kappa, 1 - (4 * 1) / 20);
   });
 });
 
@@ -249,6 +275,7 @@ test("grouped answers stay under the response ceiling on a wide corpus", async (
       const p = payload(result);
       const sum = (groups) => Object.values(groups).flatMap(Object.values).reduce((a, b) => a + b, 0);
       assert.ok(p.distribution_by_group["(other groups)"], "the test corpus must be wide enough to fold");
+      assert.ok(p.note.includes('"(other groups)"'), "the note must name the group as the answer does");
       assert.equal(sum(p.distribution_by_group), p.dated_count);
       assert.match(p.note, /table and CSV have them all/);
       assert.doesNotMatch(result._meta["islam.zmo.de/viewData"].note, /To fit one answer/);

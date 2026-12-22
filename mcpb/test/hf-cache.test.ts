@@ -343,6 +343,17 @@ describe("interrupted downloads", () => {
     );
   });
 
+  it("starts the file over when a partial answer begins elsewhere", async () => {
+    await scenario(
+      (_range, n) => (n === 1 ? new Response(body(LISTED.slice(0, 6), "break")) : partial(0, "end")),
+      async (_dir, requests) => {
+        const { files } = await ensureSubset("documents");
+        assert.equal(await fs.readFile(at(files, 0), "utf8"), LISTED);
+        assert.deepEqual(requests, [null, "bytes=6-"]);
+      },
+    );
+  });
+
   it("gives up when nothing more arrives, and leaves no partial file", async () => {
     await scenario(
       (range) => (range ? partial(6, "break", 6) : new Response(body(LISTED.slice(0, 6), "break"))),

@@ -28,10 +28,13 @@ time out on 60 s of silence instead of 15 minutes in all, and resume; a second
 client waits for the first one's download.
 
 **Charts.** Bar, column and run charts are drawn at the page's width instead of
-scaled, so labels stay readable and whole on a phone. Empty years keep their
-place on the axis. Each chart is one Tab stop with arrow keys inside, and focus
-survives a redraw. Rankings use one hue; comparisons have a legend. CSV files
-keep negative numbers numeric, and SVG files are valid XML.
+scaled, and labels are measured in the reader's own font, so they stay readable
+and whole on a phone. A matrix shrinks to fit, or scrolls under row labels that
+stay in view; a comparison's yearly shares get a chart each on a narrow page.
+Empty years keep their place on the axis. Each chart is one Tab stop with arrow
+keys inside, and focus survives a redraw. Rankings use one hue; comparisons
+have a legend. CSV files keep negative numbers numeric, and SVG files are valid
+XML.
 
 
 ## 6.9.0 (2026-12-18)

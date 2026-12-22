@@ -419,8 +419,11 @@ preview for developers; some features reach organisations gradually):
 - **Drawn for the page, not scaled to it.** Bar, column and run charts are laid
   out for the frame's own width (`setChartWidth` in `theme.ts`), so axis text is
   about 11 px on a phone, in a chat column and in fullscreen. A width change of
-  more than 24 px redraws them. Heatmaps keep a fixed cell and scroll inside the
-  chart area. SVG downloads are always drawn at 900 px.
+  more than 24 px redraws them. Label widths are measured in the page's
+  font (`measureText`). A heatmap's cells shrink to as little as 15 px to fit
+  the page; one still too wide keeps full cells and scrolls inside the chart,
+  and `holdLabels` in `svg.ts` keeps its row labels in view. SVG downloads are
+  always drawn at 900 px.
 - **Side panel width.** The browser suite renders every view case at 320 px in
   `fullscreen` mode (Claude reports its side panel that way) and fails on any
   horizontal overflow.
