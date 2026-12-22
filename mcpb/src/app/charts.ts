@@ -34,7 +34,7 @@ import {
   type ViewResult,
 } from "./shell.js";
 import { markAt, markKey, marksIn, neighbour, prepareMarks, rove } from "./marks.js";
-import { DEFAULT_WIDTH, esc, setChartWidth, setTheme } from "./theme.js";
+import { DEFAULT_WIDTH, esc, measureText, setChartWidth, setTheme } from "./theme.js";
 import { renderView } from "./views/index.js";
 import { selectionFrom } from "../selection.js";
 import { VIEW_DATA_META_KEY } from "../viewContract.js";
@@ -485,6 +485,7 @@ function render(payload: BasePayload): void {
 
   laidOut = root.clientWidth || 0;
   setChartWidth(laidOut);
+  measureText();
   let drawn: ViewResult | undefined;
   try {
     drawn = renderView(payload, options);

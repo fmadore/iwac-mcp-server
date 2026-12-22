@@ -338,12 +338,14 @@ await withFixtureScope(async (scope) => {
       };
 
       // Nothing is cut off by its SVG and nothing is too small to read, at a
-      // phone's width and at a chat column's.
+      // phone's width and at a chat column's, in the usual font and in a much
+      // wider one: the stack ends in whatever font the reader's system has.
       const MONTHS = { ...BASE, view: "lunar", distribution: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [String(i + 1).padStart(2, "0"), 400 + i])) };
       const SENTIMENT = { view: "sentiment", model: "m", total_articles: 16617, polarity_distribution: { Neutre: 16617 } };
       const STATS = { view: "collection", subsets: { articles: 16715, documents: 28 }, fulltext_coverage: { articles: { with_fulltext: 7546, total: 16715 } } };
-      for (const width of [390, 760]) {
+      for (const [font, width] of [["", 390], ["", 760], ["monospace", 390], ["monospace", 760]]) {
         await lp.setViewportSize({ width, height: 900 });
+        await lv.locator("body").evaluate((body, family) => { body.style.fontFamily = family; }, font);
         for (const payload of [BASE, FIELD, MONTHS, SENTIMENT, STATS]) {
           await show(payload);
           const bad = await lv.locator(".chart").evaluate((chart) =>
@@ -356,9 +358,11 @@ await withFixtureScope(async (scope) => {
                 return cut || px < 8 ? [`"${t.textContent}" ${cut ? "is cut off" : `is ${px.toFixed(1)}px`}`] : [];
               });
             }));
-          assert.deepEqual(bad, [], `${payload.view} at ${width}px`);
+          assert.deepEqual(bad, [], `${payload.view} at ${width}px${font ? ` in ${font}` : ""}`);
         }
       }
+
+      await lv.locator("body").evaluate((body) => { body.style.fontFamily = ""; });
 
       // On a phone a small matrix fits; a wide one scrolls under row labels that
       // stay, and neither the scroll nor its clip ends up in an exported figure.

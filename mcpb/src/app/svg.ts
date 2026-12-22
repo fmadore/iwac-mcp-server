@@ -712,7 +712,7 @@ export function heatmapMatrix(o: MatrixOptions): string {
   const fmt = o.format ?? fmtInt;
   const full = o.cell ?? 26;
   const page = chartWidth(1100);
-  const most = Math.min(o.gutter ?? 190, Math.round(page * 0.36));
+  const most = Math.min(o.gutter ?? 190, Math.round(page * 0.32));
   const rowLabels = rows.map((r) => fit(r, most - 14));
   const gutter = gutterFor(rowLabels, most);
   // Column labels climb at 45°, so each needs its length × sin 45° above the

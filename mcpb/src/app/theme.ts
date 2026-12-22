@@ -221,13 +221,27 @@ export function fmtShare(v: number): string {
 /** First letter upper-cased: view titles start with a subset or field name. */
 export const sentence = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
+let ruler: CanvasRenderingContext2D | null | undefined;
+
 /**
- * Approximate width of a label in viewBox units, by character class. There is
- * no layout to measure against when a view renders to a string, and counting
- * characters alone clips "Ouagadougou" while leaving room to spare after
- * "Lilli". Deliberately a little generous.
+ * Measure labels in the font the page really uses. The stack ends in the
+ * reader's system font, and those differ by a fifth in width: room estimated
+ * for one cut labels off in another. Call before drawing, as the font can
+ * change with the host's styles.
+ */
+export function measureText(): void {
+  ruler ??= document.createElement("canvas").getContext?.("2d") ?? null;
+  if (ruler) ruler.font = `11px ${getComputedStyle(document.body).fontFamily || "sans-serif"}`;
+}
+
+/**
+ * Width of a label in viewBox units, with a little to spare for the few drawn
+ * in semibold. Without a canvas (the unit tests) it is estimated by character
+ * class: counting characters alone would clip "Ouagadougou" and leave room to
+ * spare after "Lilli".
  */
 export function textWidth(s: string, size = 11): number {
+  if (ruler) return (ruler.measureText(s).width * 1.05 * size) / 11;
   let w = 0;
   for (const c of s) w += /[iljtfrI.,'’:;|()\-·\s]/.test(c) ? 3.8 : /[mwMW@%—…↔]/.test(c) ? 9.6 : /\p{Lu}/u.test(c) ? 7.6 : 6.3;
   return (w * size) / 11;
