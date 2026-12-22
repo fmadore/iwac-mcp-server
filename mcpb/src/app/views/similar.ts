@@ -27,7 +27,7 @@ export function similarView(p: SimilarPayload, options: ViewOptions = {}): ViewR
           })),
           format: (v) => fmtNum(v, 3),
           clickable: true,
-          gutter: 300,
+          gutter: 400,
           rowHeight: 24,
           ariaLabel: "Cosine similarity to source",
         }),
@@ -61,12 +61,10 @@ export function similarView(p: SimilarPayload, options: ViewOptions = {}): ViewR
           ),
       },
     ],
+    onMark(id, _key2, ctx) {
+      void ctx.run("get_similar_items", { id, subset: p.subset ?? "articles" });
+    },
     wire(root, ctx) {
-      root.querySelectorAll<SVGElement>(".hit[data-key]").forEach((el) => {
-        el.addEventListener("click", () => {
-          void ctx.run("get_similar_items", { id: el.getAttribute("data-key"), subset: p.subset ?? "articles" });
-        });
-      });
       root.querySelectorAll<HTMLElement>("[data-source]").forEach((el) => {
         el.addEventListener("click", () => {
           void ctx.run("fetch", { id: `${p.subset ?? "articles"}:${el.dataset.source}` });

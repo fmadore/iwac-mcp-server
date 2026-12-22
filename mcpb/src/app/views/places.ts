@@ -12,7 +12,7 @@ import type { Place, PlacesPayload } from "../../viewContract.js";
 //
 //   * Places outside the frame are NOT drawn. The collection names plenty of
 //     them — La Mecque alone is among the most-mentioned places in the corpus —
-//     so the off-frame places are counted, disclosed and ranked beside the map.
+//     so the off-frame places are counted, disclosed and ranked under the map.
 //   * Only `Lieux` index entries carry coordinates (555 of 683). A place with
 //     no geocoded authority record is not on the map and never will be, so it
 //     goes in the same ranking rather than silently vanishing.
@@ -117,7 +117,7 @@ export function placesView(p: PlacesPayload): ViewResult {
     .slice(0, 12);
 
   const elsewhereChart = elsewhere.length
-    ? horizontalBar({ items: elsewhere, gutter: 220, width: 560, ariaLabel: "Places not on the map" })
+    ? horizontalBar({ items: elsewhere, ariaLabel: "Places not on the map" })
     : "";
 
   const countryChart = countryLevel.length
@@ -126,12 +126,14 @@ export function placesView(p: PlacesPayload): ViewResult {
           .slice(0, 12)
           .map((x) => ({ key: `spatial:${x.place}`, label: x.place ?? "", value: x.count ?? 0 })),
         clickable: true,
-        gutter: 180,
-        width: 520,
         ariaLabel: "Mentions at country level",
       })
     : "";
 
+  // The map draws sub-national places inside its frame and nothing else, so the
+  // export says which of the two reasons kept a place off it.
+  const onMap = (x: Place): string =>
+    isCountryLevel(x) ? "no (country level)" : inFrame(x) ? "yes" : "no (off frame)";
   const offMentions = offFrame.reduce((a, x) => a + (x.count ?? 0), 0);
   const ungeoMentions = p.ungeocoded_mentions ?? 0;
 
@@ -156,7 +158,7 @@ export function placesView(p: PlacesPayload): ViewResult {
           ? `1 geocoded place falls outside the West African frame and is not drawn`
           : `${fmtInt(offFrame.length)} geocoded places fall outside the West African frame and are not drawn`) +
           ` — ${fmtInt(offMentions)} mentions, Mecca and the wider Muslim world among them. They are in the ` +
-          `ranking beside the map.`,
+          `ranking under the map.`,
       ungeoMentions > 0 &&
         `A further ${fmtInt(ungeoMentions)} mentions name places with no geocoded index entry. Only 'Lieux' ` +
           `authority records with usable coordinates can appear on the map.`,
@@ -180,26 +182,20 @@ export function placesView(p: PlacesPayload): ViewResult {
             "text/csv",
             csv([
               ["place", "mentions", "lat", "lng", "on_map"],
-              ...places.map((x) => [x.place, x.count, x.lat, x.lng, inFrame(x) ? "yes" : "off frame"]),
-              ...(p.ungeocoded ?? []).map((x) => [x.place, x.count, "", "", "not geocoded"]),
+              ...places.map((x) => [x.place, x.count, x.lat, x.lng, onMap(x)]),
+              ...(p.ungeocoded ?? []).map((x) => [x.place, x.count, "", "", "no (not geocoded)"]),
             ]),
           ),
       },
     ],
-    wire(root, ctx) {
-      root.querySelectorAll<SVGElement>("[data-key]").forEach((el) => {
-        el.addEventListener("click", () => {
-          const key = el.getAttribute("data-key");
-          if (!key) return;
-          void ctx.run("get_temporal_distribution", {
-            subset: p.subset ?? "articles",
-            ...narrowSelection(
-              selectionFrom(p.filters),
-              key.startsWith("country:") ? "country" : "spatial",
-              key.slice(key.indexOf(":") + 1),
-            ),
-          });
-        });
+    onMark(key, _key2, ctx) {
+      void ctx.run("get_temporal_distribution", {
+        subset: p.subset ?? "articles",
+        ...narrowSelection(
+          selectionFrom(p.filters),
+          key.startsWith("country:") ? "country" : "spatial",
+          key.slice(key.indexOf(":") + 1),
+        ),
       });
     },
   };

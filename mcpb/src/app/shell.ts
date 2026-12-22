@@ -60,6 +60,8 @@ export interface Action {
 
 export interface ViewResult {
   title: string;
+  /** Language of a title that comes from the collection, "" when unknown. */
+  titleLang?: string;
   /** One line under the title: totals, counts, the shape of the answer. */
   subtitle?: string;
   /** Rendered as filter chips; null/undefined/"" entries are dropped. */
@@ -69,7 +71,9 @@ export interface ViewResult {
   /** Caveats — undated items, coverage limits, capped top-N. */
   notes?: (string | undefined | null | false)[];
   actions?: Action[];
-  /** Attach delegated listeners for in-chart clicks. */
+  /** A chart mark was clicked, or activated from the keyboard or by a view tool. */
+  onMark?(key: string, key2: string | undefined, ctx: ViewContext): void;
+  /** Attach listeners for controls that are not chart marks (forms, record lists). */
   wire?(root: HTMLElement, ctx: ViewContext): void;
 }
 
@@ -80,21 +84,27 @@ export interface ViewResult {
  */
 export type View<P = BasePayload> = (payload: P, options: ViewOptions) => ViewResult;
 
-/** Filter chips, skipping empty values; renders a muted placeholder if none. */
-export function chips(values: Record<string, unknown> | undefined): string {
-  const entries = Object.entries(values ?? {}).filter(
-    ([, v]) => v !== null && v !== undefined && v !== "" && v !== false,
-  );
-  if (!entries.length) return '<span class="chip muted">no filters</span>';
-  const display = entries.flatMap(([key, value]) =>
+/** A payload's filters without the ones that were not set, as tool arguments. */
+export const activeFilters = (filters: Record<string, unknown> | undefined): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(filters ?? {}).filter(([, v]) => v !== null && v !== undefined && v !== ""));
+
+/** Filters as readable "field: value" phrases, exact terms spelled out. */
+export function describeFilters(values: Record<string, unknown> | undefined): string[] {
+  return Object.entries(activeFilters(values)).filter(([, v]) => v !== false).flatMap(([key, value]) =>
     key === "exact" && value && typeof value === "object"
       ? Object.entries(value).map(([field, terms]) => [
           `exact.${field}`,
           Array.isArray(terms) ? terms.join(" AND ") : String(terms),
         ])
       : [[key, Array.isArray(value) ? value.join(" OR ") : typeof value === "object" ? JSON.stringify(value) : value]],
-  );
-  return display.map(([k, v]) => `<span class="chip">${esc(k)}: ${esc(v)}</span>`).join("");
+  ).map(([k, v]) => `${k}: ${v}`);
+}
+
+/** Filter chips; renders a muted placeholder if there are none. */
+export function chips(values: Record<string, unknown> | undefined): string {
+  const display = describeFilters(values);
+  if (!display.length) return '<span class="chip muted">no filters</span>';
+  return display.map((d) => `<span class="chip">${esc(d)}</span>`).join("");
 }
 
 /**
@@ -116,11 +126,14 @@ export function pending(tool: string | undefined, args: Record<string, unknown> 
 /** The empty state — a real sentence, not a blank panel. */
 export const empty = (message: string): string => `<p class="empty">${esc(message)}</p>`;
 
-/** Side-by-side captioned charts (the sentiment donuts, the coverage gauges). */
-export function panels(items: { title: string; body: string }[]): string {
+/**
+ * Captioned charts. By default each takes the full width, one above the other;
+ * `small` sets rings and gauges side by side.
+ */
+export function panels(items: { title: string; body: string }[], size?: "small"): string {
   const drawn = items.filter((p) => p.body);
   if (!drawn.length) return "";
-  return `<div class="panels">${drawn
+  return `<div class="panels${size ? ` ${size}` : ""}">${drawn
     .map((p) => `<div class="panel"><h2>${esc(p.title)}</h2>${p.body}</div>`)
     .join("")}</div>`;
 }
@@ -128,11 +141,12 @@ export function panels(items: { title: string; body: string }[]): string {
 /**
  * A CSV cell. Quotes anything containing a delimiter, quote or newline, and
  * prefixes the formula-injection characters so a spreadsheet treats an
- * exported title like `=cmd` as text.
+ * exported title like `=cmd` as text. A number is never such a formula: a
+ * negative longitude or component has to stay a number.
  */
 export function csvCell(value: unknown): string {
   let s = value === null || value === undefined ? "" : String(value);
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  if (typeof value !== "number" && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 }
 

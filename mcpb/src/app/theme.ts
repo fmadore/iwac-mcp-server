@@ -149,6 +149,26 @@ export function ramp(t: number): string {
 }
 
 // -----------------------------------------------------------------------------
+// Size
+// -----------------------------------------------------------------------------
+
+/** Width figures are drawn at when nothing is known about the page, and for exports. */
+export const DEFAULT_WIDTH = 900;
+let available = DEFAULT_WIDTH;
+
+/** Adopt the page's inner width, in CSS pixels (0 or unknown: the default). */
+export function setChartWidth(px: number): void {
+  available = px > 0 ? px : DEFAULT_WIDTH;
+}
+
+/**
+ * Drawing width for a chart that can reflow. Charts with text are laid out FOR
+ * the page rather than scaled to it, so an 11-unit label is 11 px on a phone
+ * and in fullscreen alike.
+ */
+export const chartWidth = (max: number): number => Math.round(Math.max(280, Math.min(max, available)));
+
+// -----------------------------------------------------------------------------
 // Text
 // -----------------------------------------------------------------------------
 
@@ -196,6 +216,29 @@ export const fmtPct = (t: number): string => `${fmtNum(t * 100, 1)}%`;
 export function fmtShare(v: number): string {
   if (!Number.isFinite(v)) return "—";
   return `${fmtNum(v, Math.abs(v) < 1 ? 2 : 1)}%`;
+}
+
+/** First letter upper-cased: view titles start with a subset or field name. */
+export const sentence = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+/**
+ * Approximate width of a label in viewBox units, by character class. There is
+ * no layout to measure against when a view renders to a string, and counting
+ * characters alone clips "Ouagadougou" while leaving room to spare after
+ * "Lilli". Deliberately a little generous.
+ */
+export function textWidth(s: string, size = 11): number {
+  let w = 0;
+  for (const c of s) w += /[iljtfrI.,'’:;|()\-·\s]/.test(c) ? 3.8 : /[mwMW@%—…↔]/.test(c) ? 9.6 : /\p{Lu}/u.test(c) ? 7.6 : 6.3;
+  return (w * size) / 11;
+}
+
+/** Truncate to a width rather than a character count. */
+export function fit(s: string, width: number, size = 11): string {
+  if (textWidth(s, size) <= width) return s;
+  let out = s;
+  while (out.length > 1 && textWidth(`${out}…`, size) > width) out = out.slice(0, -1);
+  return `${out.trimEnd()}…`;
 }
 
 /** Truncate for an axis label, keeping the ellipsis inside the budget. */

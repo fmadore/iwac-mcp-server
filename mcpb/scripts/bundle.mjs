@@ -201,17 +201,27 @@ const uiHtml = `<!DOCTYPE html>
 :root[data-theme=dark]{color-scheme:dark;--fg:#e7e4df;--muted:#8a8580;--line:#352f28;--chip:#1a1510;--btn:#1a1510;--track:#2a231c;--warn:#ec8b6a;--land:#2b241d;--bubble:#ec653f}
 *{box-sizing:border-box}
 body{margin:0;padding:calc(14px + var(--safe-top,0px)) calc(14px + var(--safe-right,0px)) calc(14px + var(--safe-bottom,0px)) calc(14px + var(--safe-left,0px));font:14px/1.45 "Public Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--fg);background:transparent}
-h1{margin:0 0 2px;font-size:15px;font-weight:600;text-transform:capitalize}
+h1{margin:0 0 2px;font-size:16px;font-weight:600;line-height:1.3}
 .totals{margin:0 0 8px;color:var(--muted);font-size:13px}
 .chips{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px}
 .chip{background:var(--chip);border-radius:10px;padding:2px 8px;font-size:12px}
 .chip.muted{color:var(--muted)}
-.chart{overflow-x:auto}
-.panels{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}
-.panel{flex:0 0 auto;text-align:center}
-.panel h2{margin:0 0 2px;font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+/* Each chart scrolls in its own box (.plot), so a phone keeps the legend, the
+   notes and the page itself in place. The min and max width come from the
+   chart (src/app/svg.ts frame): it neither shrinks past legibility nor balloons.
+   Panels stack at full width; .small (rings, gauges) sets them side by side. */
+.chart{transition:opacity .15s}
+[aria-busy=true] .chart{opacity:.45}
+.plot{overflow-x:auto}
+.panels{display:flex;flex-wrap:wrap;gap:22px 18px;align-items:flex-start}
+.panels+.panels,.plot+.panels,.scroll+.panels,.pair-controls+.panels{margin-top:18px}
+.panel{flex:1 1 100%;min-width:0}
+.small>.panel{flex:0 1 224px}
+@media (max-width:500px){.small>.panel{flex-basis:calc(50% - 9px)}}
+details{margin-top:8px;font-size:13px}summary{cursor:pointer;width:fit-content}
+.panel h2{margin:0 0 6px;font-size:13px;font-weight:600;color:var(--muted);overflow-wrap:anywhere}
 svg{display:block;width:100%;height:auto}
-.panel svg{width:auto;max-width:100%}
+.hit:hover>.row,.hit:focus-visible>.row{fill:var(--track)}
 .grid{stroke:var(--line);stroke-width:1}
 .tick{fill:var(--muted);font-size:11px}
 .refline{stroke:var(--fg);stroke-width:1.2;stroke-dasharray:5 4;opacity:.55}
@@ -221,6 +231,7 @@ svg{display:block;width:100%;height:auto}
 .big{fill:var(--fg);font-size:19px;font-weight:600}
 .cell{fill:#fff;font-size:12px;font-weight:600;paint-order:stroke;stroke:rgba(0,0,0,.28);stroke-width:2.5px}
 .cell.dim{font-weight:400;opacity:.85}
+.val{font-size:11px;font-weight:600;pointer-events:none}
 .track{fill:var(--track)}
 .land{stroke:var(--line);stroke-width:.6}
 .neighbour{stroke:var(--line);stroke-width:.6;opacity:.5}
@@ -230,9 +241,10 @@ svg{display:block;width:100%;height:auto}
 .node{stroke:var(--btn);stroke-width:1.2}
 .node:hover{stroke:var(--fg)}
 .hit{cursor:pointer}
-.hit:hover{opacity:.78}
+.hit:not(g):hover{opacity:.78}
 [data-key]{cursor:pointer}
 [data-key]:focus-visible,button:focus-visible{outline:3px solid var(--fg);outline-offset:3px}
+g[data-key]:focus-visible,rect[data-key]:focus-visible{outline-width:2px;outline-offset:-2px}
 .scroll{overflow:auto;max-height:min(420px,var(--fit-h,420px))}table{border-collapse:collapse;font-size:12px}td,th{padding:5px 9px;border-bottom:1px solid var(--line);text-align:left}
 .record{padding:10px 0;border-bottom:1px solid var(--line)}.record p{margin:4px 0;color:var(--muted)}.source{text-align:left}.source-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:min(620px,var(--fit-h,620px));overflow:auto;line-height:1.65}blockquote{margin:8px 0;padding-left:12px;border-left:3px solid var(--line)}.citation{overflow-wrap:anywhere}
 :root[data-display-mode=fullscreen] .scroll,:root[data-display-mode=fullscreen] .source-text{max-height:var(--fit-h,calc(100dvh - 200px));min-height:160px}
@@ -244,7 +256,9 @@ svg{display:block;width:100%;height:auto}
 .empty{color:var(--muted);padding:24px 0;text-align:center}
 .actions{margin-top:12px;display:flex;flex-wrap:wrap;gap:6px}
 button{font:inherit;font-size:13px;padding:5px 11px;border:1px solid var(--line);border-radius:6px;background:var(--btn);color:var(--fg);cursor:pointer}
-button:disabled{opacity:.6;cursor:default}
+select{font:inherit;font-size:13px;padding:4px 6px;max-width:100%;border:1px solid var(--line);border-radius:6px;background:var(--btn);color:var(--fg)}
+fieldset{min-width:0;margin:0;border:1px solid var(--line);border-radius:6px;padding:4px 12px 10px;font-size:13px}fieldset label{display:inline-block;margin:4px 8px 4px 0}.pair-error{margin:0}
+button[aria-disabled=true]{opacity:.6;cursor:default}
 .pending{padding:10px 0}
 /* Windows high contrast replaces author colours with a few system ones, which
    would turn every series the same colour and erase what a legend or heatmap

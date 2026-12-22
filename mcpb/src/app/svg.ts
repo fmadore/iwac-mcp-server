@@ -12,9 +12,11 @@
 // chart on islam.zmo.de stay recognisably related.
 //
 // Interactivity convention: clickable marks carry `data-key` (and sometimes
-// `data-key2`); a view wires a handler on each mark (bounded by the payload
-// caps), and the view tools find marks by those attributes.
-import { clip, esc, fmtInt, fmtNum, palette, ramp } from "./theme.js";
+// `data-key2`). charts.ts listens once on the page and hands the activated
+// mark's keys to the view's `onMark`; the view tools find marks by the same
+// attributes.
+import { chartWidth, clip, esc, fit, fmtInt, fmtNum, palette, ramp, textWidth } from "./theme.js";
+import { axisTicks } from "./timeAxis.js";
 
 export interface Box {
   x: number;
@@ -24,13 +26,21 @@ export interface Box {
 }
 
 export interface Frame {
-  /** viewBox width; the SVG scales to the container, so this is aspect, not px. */
+  /** viewBox width. Charts with text default to the page's own width, so a unit
+   * is a pixel; maps and scatters keep one shape and scale. */
   width?: number;
   height?: number;
-  /** CSS min-width, below which the chart scrolls horizontally instead of squashing. */
+  /**
+   * CSS min-width, below which the chart scrolls inside its own box instead of
+   * shrinking. Defaults to 80% of the drawing width, which keeps 11-unit text
+   * near 9 px; a chart with no text can set it lower.
+   */
   minWidth?: number;
   ariaLabel: string;
 }
+
+/** Largest enlargement: a small chart must not balloon in a wide frame. */
+const MAX_SCALE = 1.15;
 
 const PAD = { top: 16, right: 10, bottom: 34, left: 52 };
 
@@ -38,27 +48,26 @@ const PAD = { top: 16, right: 10, bottom: 34, left: 52 };
  * Wrap chart body markup in a sized, labelled `<svg>`. A chart with clickable
  * marks is a `group`, not an `img`: children of `img` are presentational in
  * ARIA, so the focusable buttons the shell makes of its marks would go
- * unannounced. Static charts stay `img`.
+ * unannounced. Static charts stay `img`. The `.plot` box is what scrolls when
+ * the chart is wider than the page, so its legend and notes stay in view.
  */
 export function frame(body: string, f: Frame): string {
   const w = f.width ?? 900;
   const h = f.height ?? 300;
-  const min = f.minWidth ?? 520;
+  const min = f.minWidth ?? Math.round(w * 0.8);
   const role = body.includes(' data-key="') ? "group" : "img";
   return (
-    `<svg viewBox="0 0 ${w} ${h}" role="${role}" aria-label="${esc(f.ariaLabel)}" style="min-width:${min}px">` +
-    `${body}</svg>`
+    `<div class="plot"><svg viewBox="0 0 ${w} ${h}" role="${role}" aria-label="${esc(f.ariaLabel)}" ` +
+    `style="min-width:${min}px;max-width:${Math.round(w * MAX_SCALE)}px">${body}</svg></div>`
   );
 }
 
 const n = (v: number): string => (Math.round(v * 10) / 10).toString();
 
 /**
- * The attributes that make a mark clickable: `class="hit"`, which is what the
- * views' click listeners select and what gives the pointer cursor, plus the
- * `data-key` / `data-key2` they read. One builder because four primitives used
- * to write `data-key` by hand and leave out `hit`: their marks looked
- * clickable, were made keyboard-focusable as buttons, and did nothing.
+ * The attributes that make a mark clickable: `data-key` / `data-key2`, which
+ * the page's one listener reads, and `class="hit"` for the pointer cursor and
+ * hover. One builder, so no primitive can write one without the other.
  */
 function hit(key: string, key2?: string, cls?: string): string {
   return (
@@ -75,39 +84,48 @@ function hit(key: string, key2?: string, cls?: string): string {
  * 2.5 earns its place in the ladder: without it a peak of 97 rounds to a step
  * of 50 and the axis degenerates to 0/50/100, where 0/25/50/75/100 reads the
  * intermediate values far better.
+ *
+ * `integer` is for counts: a peak of 1 stepped by 0.25 would otherwise print
+ * 0, 0, 1, 1, 1 once rounded.
  */
-export function ticks(peak: number, count = 4): { max: number; values: number[] } {
+export function ticks(peak: number, count = 4, integer = false): { max: number; values: number[] } {
   if (!(peak > 0)) return { max: 1, values: [0, 1] };
-  const rough = peak / count;
+  const rough = integer ? Math.max(1, peak / count) : peak / count;
   const mag = 10 ** Math.floor(Math.log10(rough));
-  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= rough) ?? 10 * mag;
+  const step =
+    [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= rough && (!integer || Number.isInteger(s))) ?? 10 * mag;
   const max = Math.ceil(peak / step) * step;
   const values: number[] = [];
   for (let v = 0; v <= max + step / 2; v += step) values.push(Math.round(v * 1e6) / 1e6);
   return { max, values };
 }
 
-/** Horizontal gridlines + left-hand value labels. */
+/** Horizontal gridlines + left-hand value labels; a label that would repeat the
+ * one below it (a rounding format) is left out. */
 function yAxis(max: number, values: number[], plot: Box, fmt: (v: number) => string): string {
   return values
-    .map((v) => {
+    .map((v, i) => {
       const y = plot.y + plot.h - (v / max) * plot.h;
+      const label = fmt(v);
       return (
         `<line x1="${n(plot.x)}" x2="${n(plot.x + plot.w)}" y1="${n(y)}" y2="${n(y)}" class="grid"/>` +
-        `<text x="${n(plot.x - 8)}" y="${n(y + 4)}" class="tick" text-anchor="end">${esc(fmt(v))}</text>`
+        (i > 0 && label === fmt(values[i - 1] ?? 0)
+          ? ""
+          : `<text x="${n(plot.x - 8)}" y="${n(y + 4)}" class="tick" text-anchor="end">${esc(label)}</text>`)
       );
     })
     .join("");
 }
 
-/** Category labels along the bottom, thinned so they never overlap. */
-function xAxis(categories: string[], plot: Box, height: number, maxTicks = 14): string {
+/** Year and month labels along the bottom, thinned and fitted to never overlap. */
+function xAxis(categories: string[], plot: Box, baseline: number): string {
   const step = plot.w / categories.length;
-  const every = Math.max(1, Math.ceil(categories.length / maxTicks));
-  return categories
+  const maxTicks = Math.max(2, Math.floor(plot.w / 52));
+  const room = step * Math.max(1, Math.ceil(categories.length / maxTicks)) - 4;
+  return axisTicks(categories, maxTicks)
     .map((c, i) =>
-      i % every === 0
-        ? `<text x="${n(plot.x + i * step + step / 2)}" y="${height - 14}" class="tick" text-anchor="middle">${esc(clip(c, 14))}</text>`
+      c
+        ? `<text x="${n(plot.x + i * step + step / 2)}" y="${n(baseline)}" class="tick" text-anchor="middle">${esc(fit(c, Math.max(30, room)))}</text>`
         : "",
     )
     .join("");
@@ -128,12 +146,13 @@ export interface ColumnOptions extends Partial<Frame> {
   format?: (v: number) => string;
   /** Emitted as `data-key` on every bar, for delegated click handling. */
   clickable?: boolean;
-  maxTicks?: number;
+  /** Top of the scale, for panels that must share one axis. */
+  peak?: number;
   /**
    * A dashed horizontal baseline with a label — for the charts whose whole
    * question is "which bars are above the line?". Drawn under the bars so it
-   * never obscures a value, and folded into the peak so a reference above every
-   * bar is still visible.
+   * never obscures a value, labelled in the margin so no bar covers the label,
+   * and folded into the peak so a reference above every bar is still visible.
    */
   reference?: { value: number; label: string };
   /**
@@ -146,7 +165,8 @@ export interface ColumnOptions extends Partial<Frame> {
    * Axis text, when it must be shorter than the category name. `categories`
    * still supplies the tooltip and the accessible name, so shortening the axis
    * never costs the full label — it just stops long names colliding. Same
-   * length and order as `categories`.
+   * length and order as `categories`. Given, every one is printed: named
+   * categories cannot be thinned like years, so they slant when space is short.
    */
   axisLabels?: string[];
 }
@@ -157,25 +177,32 @@ export interface ColumnOptions extends Partial<Frame> {
  */
 export function columns(o: ColumnOptions): string {
   const { categories, series } = o;
-  const width = o.width ?? 900;
   const height = o.height ?? 300;
   const fmt = o.format ?? fmtInt;
   const mode = o.mode ?? "stacked";
   if (!categories.length || !series.length) return "";
 
+  const sides = PAD.left + (o.reference ? textWidth(o.reference.label) + 10 : PAD.right);
+  // Never so many bars that one falls under a pixel: past that the chart is
+  // wider than the page and scrolls.
+  const width =
+    o.width ?? Math.ceil(Math.max(chartWidth(1100), sides + categories.length * (mode === "grouped" ? 2 * series.length + 1 : 1)));
+  const longest = Math.max(0, ...(o.axisLabels ?? []).map((l) => textWidth(l)));
+  const slanted = longest > (width - sides) / categories.length - 4;
+  const bottom = slanted ? Math.ceil(longest * Math.SQRT1_2) + 20 : PAD.bottom;
   const plot: Box = {
     x: PAD.left,
     y: PAD.top,
-    w: width - PAD.left - PAD.right,
-    h: height - PAD.top - PAD.bottom,
+    w: width - sides,
+    h: height - PAD.top - bottom,
   };
   const rawPeak =
     mode === "stacked"
       ? Math.max(...categories.map((_, i) => series.reduce((a, s) => a + (s.values[i] || 0), 0)))
       : Math.max(...series.flatMap((s) => s.values.map((v) => v || 0)));
   // A reference line above every bar would otherwise be clipped off the top.
-  const peak = o.reference ? Math.max(rawPeak, o.reference.value) : rawPeak;
-  const scale = ticks(peak, 4);
+  const peak = Math.max(rawPeak, o.reference?.value ?? 0, o.peak ?? 0);
+  const scale = ticks(peak, 4, !o.format);
 
   const colors = palette();
   const step = plot.w / categories.length;
@@ -209,9 +236,12 @@ export function columns(o: ColumnOptions): string {
     const y = plot.y + plot.h - (o.reference.value / scale.max) * plot.h;
     refMarkup =
       `<line x1="${n(plot.x)}" x2="${n(plot.x + plot.w)}" y1="${n(y)}" y2="${n(y)}" class="refline"/>` +
-      `<text x="${n(plot.x + plot.w)}" y="${n(y - 5)}" class="reflbl" text-anchor="end">${esc(o.reference.label)}</text>`;
+      `<text x="${n(plot.x + plot.w + 6)}" y="${n(y + 4)}" class="reflbl">${esc(o.reference.label)}</text>`;
   }
 
+  // Where the last label ended, so that on a narrow page two neighbours of the
+  // same height do not run together: the second gives way, its tooltip stays.
+  let last = { right: 0, y: 0 };
   const directLabels = o.labelled
     ? categories
         .map((_cat, i) => {
@@ -219,8 +249,12 @@ export function columns(o: ColumnOptions): string {
           const total = series.reduce((a, s) => a + (s.values[i] || 0), 0);
           if (!total) return "";
           const y = plot.y + plot.h - (total / scale.max) * plot.h;
+          const half = textWidth(fmt(total)) / 2;
+          const x = plot.x + i * step + step / 2;
+          if (x - half < last.right && Math.abs(y - last.y) < 12) return "";
+          last = { right: x + half, y };
           return (
-            `<text x="${n(plot.x + i * step + step / 2)}" y="${n(y - 5)}" class="barlbl" ` +
+            `<text x="${n(x)}" y="${n(y - 5)}" class="barlbl" ` +
             `text-anchor="middle">${esc(fmt(total))}</text>`
           );
         })
@@ -232,7 +266,15 @@ export function columns(o: ColumnOptions): string {
       refMarkup +
       bars.join("") +
       directLabels +
-      xAxis(o.axisLabels ?? categories, plot, height, o.maxTicks),
+      (o.axisLabels
+        ? o.axisLabels
+            .map((l, i) => {
+              const x = n(plot.x + i * step + step / 2 + (slanted ? 4 : 0));
+              const y = n(plot.y + plot.h + (slanted ? 14 : 20));
+              return `<text x="${x}" y="${y}" class="tick" text-anchor="${slanted ? "end" : "middle"}"${slanted ? ` transform="rotate(-45 ${x} ${y})"` : ""}>${esc(l)}</text>`;
+            })
+            .join("")
+        : xAxis(categories, plot, plot.y + plot.h + 20)),
     { width, height, minWidth: o.minWidth, ariaLabel: o.ariaLabel ?? "Bar chart" },
   );
 }
@@ -260,44 +302,121 @@ export interface HorizontalBarOptions extends Partial<Frame> {
   items: RankItem[];
   format?: (v: number) => string;
   clickable?: boolean;
-  /** Label gutter in viewBox units. Widen for long newspaper titles. */
+  /** Widest the label gutter may grow, in viewBox units. It takes only what the
+   * longest label needs. */
   gutter?: number;
   rowHeight?: number;
 }
 
-/** Ranked horizontal bars: labels in a left gutter, value at the bar's end. */
+/** The label gutter: as wide as the longest label, up to `max` or 45% of the chart. */
+const gutterFor = (labels: string[], max: number, width = Number.POSITIVE_INFINITY): number =>
+  Math.min(max, Math.round(width * 0.45), Math.ceil(Math.max(...labels.map((l) => textWidth(l)))) + 16);
+
+/**
+ * One row of a labelled chart as a single mark. The whole band is the target,
+ * label and value included, because the shortest bars are the ones a pointer
+ * misses. The transparent rect is what catches a click between the parts.
+ */
+function row(attrs: string, title: string, y: number, width: number, height: number, body: string): string {
+  return (
+    `<g${attrs}><title>${esc(title)}</title>` +
+    `<rect x="0" y="${n(y)}" width="${width}" height="${height}" class="row" fill="transparent"/>${body}</g>`
+  );
+}
+
+/**
+ * Ranked horizontal bars: labels in a left gutter, value at the bar's end. One
+ * measure, so one hue: a colour per bar would read as a legend that is missing.
+ */
 export function horizontalBar(o: HorizontalBarOptions): string {
   const items = o.items;
   if (!items.length) return "";
   const fmt = o.format ?? fmtInt;
   const rowH = o.rowHeight ?? 22;
-  const width = o.width ?? 900;
-  const gutter = o.gutter ?? 190;
+  const width = o.width ?? chartWidth(780);
+  const gutter = gutterFor(items.map((i) => i.label), o.gutter ?? 230, width);
   const height = o.height ?? items.length * rowH + 16;
-  const right = 70; // room for the value label
+  const right = Math.ceil(Math.max(...items.map((i) => textWidth(fmt(i.value))))) + 14;
   const plotW = width - gutter - right;
-  const scale = ticks(Math.max(...items.map((i) => i.value)), 4);
-  const colors = palette();
+  const peak = Math.max(...items.map((i) => i.value)) || 1;
+  const [hue] = palette();
 
   const rows = items
     .map((it, i) => {
       const y = 8 + i * rowH;
-      const w = Math.max(1, (it.value / scale.max) * plotW);
+      const w = Math.max(1, (it.value / peak) * plotW);
+      const base = n(y + rowH / 2 + 4);
+      return row(
+        o.clickable ? hit(it.key ?? it.label) : "",
+        `${it.label}: ${fmt(it.value)}${it.note ? ` (${it.note})` : ""}`,
+        y,
+        width,
+        rowH,
+        `<text x="${gutter - 8}" y="${base}" class="tick lbl" text-anchor="end">${esc(fit(it.label, gutter - 14))}</text>` +
+          `<rect x="${gutter}" y="${n(y + 3)}" width="${n(w)}" height="${n(rowH - 7)}" rx="1" fill="${it.color ?? hue}"/>` +
+          `<text x="${n(gutter + w + 6)}" y="${base}" class="tick">${esc(fmt(it.value))}</text>`,
+      );
+    })
+    .join("");
+
+  return frame(rows, { width, height, minWidth: o.minWidth, ariaLabel: o.ariaLabel ?? "Ranked bar chart" });
+}
+
+export interface PairedBarOptions extends Partial<Frame> {
+  categories: string[];
+  series: Series[];
+  format?: (v: number) => string;
+  gutter?: number;
+}
+
+/**
+ * Several series per category as horizontal bars. Names of newspapers or topics
+ * have a gutter to be read in here; under vertical columns they collide.
+ */
+export function pairedBars(o: PairedBarOptions): string {
+  const { categories, series } = o;
+  if (!categories.length || !series.length) return "";
+  const fmt = o.format ?? fmtInt;
+  const width = o.width ?? chartWidth(780);
+  const bar = 12;
+  const rowH = bar * series.length + 10;
+  const values = series.flatMap((s) => s.values.map((v) => v || 0));
+  const gutter = gutterFor(categories, o.gutter ?? 270, width);
+  const right = Math.ceil(Math.max(...values.map((v) => textWidth(fmt(v))))) + 14;
+  const plotW = width - gutter - right;
+  const peak = Math.max(...values) || 1;
+  const colors = palette();
+
+  const rows = categories
+    .map((c, i) => {
+      const y = 6 + i * rowH;
       return (
-        `<text x="${gutter - 8}" y="${n(y + rowH / 2 + 4)}" class="tick lbl" text-anchor="end">${esc(clip(it.label, 30))}</text>` +
-        `<rect x="${gutter}" y="${n(y + 3)}" width="${n(w)}" height="${n(rowH - 8)}" rx="1" ` +
-        `fill="${it.color ?? colors[i % colors.length]}"${o.clickable ? hit(it.key ?? it.label) : ""}>` +
-        `<title>${esc(it.label)}: ${esc(fmt(it.value))}${it.note ? ` (${esc(it.note)})` : ""}</title></rect>` +
-        `<text x="${n(gutter + w + 6)}" y="${n(y + rowH / 2 + 4)}" class="tick">${esc(fmt(it.value))}</text>`
+        `<text x="${gutter - 8}" y="${n(y + rowH / 2 + 4)}" class="tick lbl" text-anchor="end">${esc(fit(c, gutter - 14))}<title>${esc(c)}</title></text>` +
+        series
+          .map((s, si) => {
+            const v = s.values[i] || 0;
+            const top = y + 5 + si * bar;
+            const w = v ? Math.max(1, (v / peak) * plotW) : 0;
+            return row(
+              "",
+              `${c} · ${s.label}: ${fmt(v)}`,
+              top,
+              width,
+              bar,
+              `<rect x="${gutter}" y="${n(top)}" width="${n(w)}" height="${bar - 2}" rx="1" fill="${s.color ?? colors[si % colors.length]}"/>` +
+                `<text x="${n(gutter + w + 6)}" y="${n(top + 9)}" class="tick">${esc(fmt(v))}</text>`,
+            );
+          })
+          .join("")
       );
     })
     .join("");
 
   return frame(rows, {
     width,
-    height,
-    minWidth: o.minWidth ?? 480,
-    ariaLabel: o.ariaLabel ?? "Ranked bar chart",
+    height: categories.length * rowH + 12,
+    minWidth: o.minWidth,
+    ariaLabel: o.ariaLabel ?? "Paired bar chart",
   });
 }
 
@@ -327,8 +446,8 @@ export function gantt(o: GanttOptions): string {
   const rows = o.rows;
   if (!rows.length) return "";
   const rowH = o.rowHeight ?? 20;
-  const width = o.width ?? 900;
-  const gutter = o.gutter ?? 190;
+  const width = o.width ?? chartWidth(1000);
+  const gutter = gutterFor(rows.map((r) => r.label), o.gutter ?? 230, width);
   const height = o.height ?? rows.length * rowH + 34;
   const plot: Box = { x: gutter, y: 8, w: width - gutter - 16, h: rows.length * rowH };
 
@@ -338,10 +457,10 @@ export function gantt(o: GanttOptions): string {
   const at = (year: number): number => plot.x + ((year - lo) / span) * plot.w;
 
   const maxWeight = Math.max(1, ...rows.map((r) => r.weight ?? 1));
-  const colors = palette();
+  const [hue] = palette();
 
-  // Decade gridlines, thinned to at most ~12 so a 120-year span stays readable.
-  const stepYears = Math.max(1, Math.ceil(span / 12 / 10) * 10);
+  // Decade gridlines, as many as have room for their label.
+  const stepYears = Math.max(1, Math.ceil(span / Math.max(2, Math.min(12, plot.w / 44)) / 10) * 10);
   const grid: string[] = [];
   for (let y = Math.ceil(lo / stepYears) * stepYears; y <= hi; y += stepYears) {
     grid.push(
@@ -358,11 +477,14 @@ export function gantt(o: GanttOptions): string {
       const x2 = at(r.end);
       const span1 = Math.max(2, x2 - x1);
       const label = `${r.label}: ${r.start}–${r.end}${r.weight ? ` · ${fmtInt(r.weight)} issues` : ""}`;
-      return (
-        `<text x="${gutter - 8}" y="${n(y + rowH / 2 + 4)}" class="tick lbl" text-anchor="end">${esc(clip(r.label, 30))}</text>` +
-        `<rect x="${n(x1)}" y="${n(y + (rowH - thick) / 2)}" width="${n(span1)}" height="${n(thick)}" rx="${n(Math.min(3, thick / 2))}" ` +
-        `fill="${colors[i % colors.length]}"${o.clickable ? hit(r.key ?? r.label) : ""}>` +
-        `<title>${esc(label)}${r.note ? ` — ${esc(r.note)}` : ""}</title></rect>`
+      return row(
+        o.clickable ? hit(r.key ?? r.label) : "",
+        `${label}${r.note ? ` — ${r.note}` : ""}`,
+        y,
+        width,
+        rowH,
+        `<text x="${gutter - 8}" y="${n(y + rowH / 2 + 4)}" class="tick lbl" text-anchor="end">${esc(fit(r.label, gutter - 14))}</text>` +
+          `<rect x="${n(x1)}" y="${n(y + (rowH - thick) / 2)}" width="${n(span1)}" height="${n(thick)}" rx="${n(Math.min(3, thick / 2))}" fill="${hue}"/>`,
       );
     })
     .join("");
@@ -370,7 +492,7 @@ export function gantt(o: GanttOptions): string {
   return frame(grid.join("") + bars, {
     width,
     height,
-    minWidth: o.minWidth ?? 560,
+    minWidth: o.minWidth,
     ariaLabel: o.ariaLabel ?? "Publication runs over time",
   });
 }
@@ -389,7 +511,10 @@ export interface DonutOptions extends Partial<Frame> {
   size?: number;
 }
 
-/** Ring chart. Slices below 0.5% of the total are merged so labels stay legible. */
+/**
+ * Ring chart. Every non-zero slice is drawn, however thin; the legend and the
+ * tooltips carry the small ones.
+ */
 export function donut(o: DonutOptions): string {
   const total = o.slices.reduce((a, s) => a + s.value, 0);
   if (total <= 0) return "";
@@ -409,14 +534,18 @@ export function donut(o: DonutOptions): string {
       angle += sweep;
       const a1 = angle;
       const large = sweep > Math.PI ? 1 : 0;
-      // A full-circle single slice degenerates to a zero-length path; nudge it.
-      const end = sweep >= Math.PI * 2 - 1e-6 ? a1 - 1e-4 : a1;
       const p = (rad: number, ang: number) => `${n(cx + rad * Math.cos(ang))} ${n(cy + rad * Math.sin(ang))}`;
+      const circle = (rad: number) =>
+        `M ${n(cx - rad)} ${cy} a ${n(rad)} ${n(rad)} 0 1 0 ${n(2 * rad)} 0 a ${n(rad)} ${n(rad)} 0 1 0 ${n(-2 * rad)} 0 Z`;
+      // An arc whose two ends round to the same point draws nothing, so a slice
+      // that (nearly) closes the ring is drawn as one: two circles, the inner a hole.
       const d =
-        `M ${p(r, a0)} A ${n(r)} ${n(r)} 0 ${large} 1 ${p(r, end)} ` +
-        `L ${p(inner, end)} A ${n(inner)} ${n(inner)} 0 ${large} 0 ${p(inner, a0)} Z`;
+        sweep > Math.PI * 2 - 0.01
+          ? `${circle(r)} ${circle(inner)}`
+          : `M ${p(r, a0)} A ${n(r)} ${n(r)} 0 ${large} 1 ${p(r, a1)} ` +
+            `L ${p(inner, a1)} A ${n(inner)} ${n(inner)} 0 ${large} 0 ${p(inner, a0)} Z`;
       return (
-        `<path d="${d}" fill="${s.color ?? colors[i % colors.length]}">` +
+        `<path d="${d}" fill-rule="evenodd" fill="${s.color ?? colors[i % colors.length]}">` +
         `<title>${esc(s.label)}: ${fmtInt(s.value)} (${fmtNum((s.value / total) * 100, 1)}%)</title></path>`
       );
     })
@@ -431,7 +560,7 @@ export function donut(o: DonutOptions): string {
   return frame(arcs + center, {
     width: size,
     height: size,
-    minWidth: o.minWidth ?? size,
+    minWidth: o.minWidth ?? 130,
     ariaLabel: o.ariaLabel ?? "Donut chart",
   });
 }
@@ -506,7 +635,7 @@ export interface TreemapOptions extends Partial<Frame> {
 export function treemap(o: TreemapOptions): string {
   const items = o.items.filter((i) => i.value > 0);
   if (!items.length) return "";
-  const width = o.width ?? 900;
+  const width = o.width ?? chartWidth(1000);
   const height = o.height ?? 320;
   const fmt = o.format ?? fmtInt;
   const boxes = squarify(
@@ -529,7 +658,7 @@ export function treemap(o: TreemapOptions): string {
         // label, so the tooltip is the only place the full one survives.
         `<title>${esc(it.note ?? it.label)}: ${esc(fmt(it.value))}</title></rect>` +
         (showLabel
-          ? `<text x="${n(b.x + 7)}" y="${n(b.y + 17)}" class="cell">${esc(clip(it.label, Math.floor(b.w / 7)))}</text>`
+          ? `<text x="${n(b.x + 7)}" y="${n(b.y + 17)}" class="cell">${esc(fit(it.label, b.w - 12, 12.5))}</text>`
           : "") +
         (showValue ? `<text x="${n(b.x + 7)}" y="${n(b.y + 33)}" class="cell dim">${esc(fmt(it.value))}</text>` : "") +
         `</g>`
@@ -537,7 +666,7 @@ export function treemap(o: TreemapOptions): string {
     })
     .join("");
 
-  return frame(cells, { width, height, minWidth: o.minWidth ?? 420, ariaLabel: o.ariaLabel ?? "Treemap" });
+  return frame(cells, { width, height, minWidth: o.minWidth, ariaLabel: o.ariaLabel ?? "Treemap" });
 }
 
 export interface MatrixOptions extends Partial<Frame> {
@@ -546,9 +675,12 @@ export interface MatrixOptions extends Partial<Frame> {
   /** values[rowIndex][colIndex]; non-finite entries render as an empty cell. */
   values: number[][];
   format?: (v: number) => string;
-  clickable?: boolean;
+  /** Which cells open something; a predicate leaves the rest inert. */
+  clickable?: boolean | ((row: string, col: string) => boolean);
   gutter?: number;
   cell?: number;
+  /** Print each value in its cell, for a matrix small enough to read that way. */
+  showValues?: boolean;
 }
 
 /** Co-occurrence / agreement matrix on a sequential ramp. */
@@ -556,34 +688,45 @@ export function heatmapMatrix(o: MatrixOptions): string {
   const { rows, cols, values } = o;
   if (!rows.length || !cols.length) return "";
   const fmt = o.format ?? fmtInt;
-  const gutter = o.gutter ?? 150;
   const cell = o.cell ?? 26;
-  const topLabels = 62;
-  const width = o.width ?? gutter + cols.length * cell + 12;
+  const rowLabels = rows.map((r) => fit(r, (o.gutter ?? 190) - 14));
+  const gutter = gutterFor(rowLabels, o.gutter ?? 190);
+  // Column labels climb at 45°, so each needs its length × sin 45° above the
+  // grid, and the last ones the same again beyond its right edge.
+  const colText = cols.map((c) => fit(c, 120));
+  const slant = colText.map((c) => textWidth(c) * Math.SQRT1_2);
+  const topLabels = Math.ceil(Math.max(...slant)) + 16;
+  const width =
+    o.width ?? Math.ceil(Math.max(...slant.map((w, j) => gutter + (j + 0.5) * cell + w), gutter + cols.length * cell) + 10);
   const height = o.height ?? topLabels + rows.length * cell + 10;
+  const opens = (r: string, c: string): boolean => (typeof o.clickable === "function" ? o.clickable(r, c) : Boolean(o.clickable));
 
   const flat = values.flat().filter((v) => Number.isFinite(v));
   const peak = Math.max(1, ...flat);
 
-  const colLabels = cols
+  const colLabels = colText
     .map((c, j) => {
-      const x = gutter + j * cell + cell / 2;
-      return `<text x="${n(x)}" y="${topLabels - 8}" class="tick" text-anchor="start" transform="rotate(-45 ${n(x)} ${topLabels - 8})">${esc(clip(c, 16))}</text>`;
+      const x = n(gutter + j * cell + cell / 2 + 3);
+      return `<text x="${x}" y="${topLabels - 6}" class="tick" transform="rotate(-45 ${x} ${topLabels - 6})">${esc(c)}</text>`;
     })
     .join("");
 
   const body = rows
     .map((r, i) => {
       const y = topLabels + i * cell;
-      const label = `<text x="${gutter - 8}" y="${n(y + cell / 2 + 4)}" class="tick lbl" text-anchor="end">${esc(clip(r, 24))}</text>`;
+      const label = `<text x="${gutter - 8}" y="${n(y + cell / 2 + 4)}" class="tick lbl" text-anchor="end">${esc(rowLabels[i])}</text>`;
       const cells = cols
         .map((c, j) => {
           const v = values[i]?.[j];
           if (!Number.isFinite(v)) return "";
+          const x = gutter + j * cell;
           return (
-            `<rect x="${n(gutter + j * cell)}" y="${n(y)}" width="${cell - 1}" height="${cell - 1}" rx="1" ` +
-            `fill="${ramp((v as number) / peak)}"${o.clickable ? hit(r, c) : ""}>` +
-            `<title>${esc(r)} × ${esc(c)}: ${esc(fmt(v as number))}</title></rect>`
+            `<rect x="${n(x)}" y="${n(y)}" width="${cell - 1}" height="${cell - 1}" rx="1" ` +
+            `fill="${ramp((v as number) / peak)}"${opens(r, c) ? hit(r, c) : ""}>` +
+            `<title>${esc(r)} × ${esc(c)}: ${esc(fmt(v as number))}</title></rect>` +
+            (o.showValues
+              ? `<text x="${n(x + cell / 2)}" y="${n(y + cell / 2 + 4)}" class="val" text-anchor="middle" fill="${(v as number) / peak > 0.45 ? "#fff" : "var(--fg)"}">${esc(fmt(v as number))}</text>`
+              : "")
           );
         })
         .join("");
@@ -591,12 +734,7 @@ export function heatmapMatrix(o: MatrixOptions): string {
     })
     .join("");
 
-  return frame(colLabels + body, {
-    width,
-    height,
-    minWidth: o.minWidth ?? Math.min(width, 640),
-    ariaLabel: o.ariaLabel ?? "Matrix heatmap",
-  });
+  return frame(colLabels + body, { width, height, minWidth: o.minWidth, ariaLabel: o.ariaLabel ?? "Matrix heatmap" });
 }
 
 export interface MapPoint {
@@ -677,7 +815,8 @@ export function bubbleMap(o: BubbleMapOptions): string {
   return frame(shapes + bubbles, {
     width,
     height,
-    minWidth: o.minWidth ?? 420,
+    // No text to keep legible, so a map may shrink to a side panel.
+    minWidth: o.minWidth ?? 280,
     ariaLabel: o.ariaLabel ?? "Places named, on a map of West Africa",
   });
 }
@@ -801,7 +940,7 @@ export function forceGraph(o: NetworkOptions): string {
   const Y = (i: number): number => pad + (py[i]! - minY) * sy;
 
   const peak = Math.max(1, ...nodes.map((n2) => n2.weight));
-  const colors = palette();
+  const [hue] = palette();
 
   const links = o.edges
     .map(
@@ -817,7 +956,7 @@ export function forceGraph(o: NetworkOptions): string {
     .map((node, i) => {
       const r = 4 + 13 * Math.sqrt(node.weight / peak);
       return (
-        `<circle cx="${n(X(i))}" cy="${n(Y(i))}" r="${n(r)}" fill="${colors[i % colors.length]}"` +
+        `<circle cx="${n(X(i))}" cy="${n(Y(i))}" r="${n(r)}" fill="${hue}"` +
         `${o.clickable ? hit(node.label, undefined, "node") : ` class="node"`}>` +
         `<title>${esc(node.label)}: ${esc(fmt(node.weight))}</title></circle>` +
         `<text x="${n(X(i))}" y="${n(Y(i) - r - 4)}" class="tick" text-anchor="middle">${esc(clip(node.label, 18))}</text>`
@@ -828,7 +967,7 @@ export function forceGraph(o: NetworkOptions): string {
   return frame(links + dots, {
     width,
     height,
-    minWidth: o.minWidth ?? 460,
+    minWidth: o.minWidth,
     ariaLabel: o.ariaLabel ?? "Co-mention network",
   });
 }
@@ -890,7 +1029,7 @@ export function scatter(o: ScatterOptions): string {
   return frame(dots, {
     width,
     height,
-    minWidth: o.minWidth ?? 420,
+    minWidth: o.minWidth ?? 280,
     ariaLabel: o.ariaLabel ?? "Semantic scatter",
   });
 }
@@ -908,11 +1047,11 @@ export function gauge(o: GaugeOptions): string {
   const width = o.width ?? 300;
   const t = Math.max(0, Math.min(1, o.value));
   return frame(
-    `<rect x="0" y="10" width="${width}" height="14" rx="7" class="track"/>` +
-      `<rect x="0" y="10" width="${n(width * t)}" height="14" rx="7" fill="${ramp(0.75)}"><title>${esc(o.label)}</title></rect>` +
-      `<text x="0" y="6" class="tick">${esc(o.label)}</text>` +
-      (o.caption ? `<text x="${width}" y="6" class="tick" text-anchor="end">${esc(o.caption)}</text>` : ""),
-    { width, height: 30, minWidth: 200, ariaLabel: o.label },
+    `<text x="0" y="13" class="tick lbl">${esc(o.label)}</text>` +
+      (o.caption ? `<text x="${width}" y="13" class="tick" text-anchor="end">${esc(o.caption)}</text>` : "") +
+      `<rect x="0" y="21" width="${width}" height="12" rx="6" class="track"/>` +
+      `<rect x="0" y="21" width="${n(width * t)}" height="12" rx="6" fill="${ramp(0.75)}"><title>${esc(o.label)}</title></rect>`,
+    { width, height: 36, minWidth: 130, ariaLabel: o.caption ? `${o.label}: ${o.caption}` : o.label },
   );
 }
 
