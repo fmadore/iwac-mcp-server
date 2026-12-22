@@ -62,7 +62,7 @@ export function registerPublicationTools(server: Server): void {
             'French concept keyword; every word must occur in the title, subject, table of contents or OCR; "quote" a phrase',
           ),
         newspaper: z.string().optional().describe("Periodical/series title (see list_periodicals)"),
-        subject: z.string().optional().describe("Subject tag (~87% of issues are tagged)"),
+        subject: z.string().optional().describe("Subject tag"),
         country: countryParam(),
         date_from: z.string().optional().describe("Earliest year, YYYY"),
         date_to: z.string().optional().describe("Latest year, YYYY"),
@@ -233,8 +233,8 @@ export function registerPublicationTools(server: Server): void {
     {
       ...toolMeta("Semantic search for publications"),
       description:
-        "Semantic search over publication tables of contents, present for ~40% of issues (none for An-Nasr " +
-        "Vendredi, 130 of 695 Islam Info issues): use search_publications for the rest. Rows show the first " +
+        "Semantic search over publication tables of contents (~79% of issues; none for An-Nasr Vendredi: use " +
+        "search_publications). Rows show the first " +
         `600 characters of each table. Query in any language. ${SEMANTIC_NOTE}`,
       inputSchema: z.strictObject({
         query: z.string().trim().min(1).max(MAX_INPUT_STRING_CHARS).describe("Natural-language query, any language"),

@@ -187,7 +187,8 @@ ChatGPT connector contract requires.
 The tool contract, as of v5.0.0:
 
 - **One keyword rule.** Every search and aggregate requires every word of a
-  keyword, in any order; a `"quoted phrase"` must occur as written, and
+  keyword, in any order, whatever its accents, case, apostrophe style or
+  ligatures; a `"quoted phrase"` must occur as written, and
   `keyword_mode: "literal"` keeps the single-substring match of earlier
   releases. A one-word keyword is unchanged.
 - **Strict arguments.** An unknown argument name is an error, never an
@@ -282,9 +283,9 @@ IWAC is a digital collection focused on Islam and Muslims in West Africa:
   arrivals it alone has read. So each model reports its own `coverage`.
   `model="consensus"` returns the panel's precomputed majority (not a seventh
   model), and `search_by_sentiment(disputed=…)` reads the articles it split on
-- **5,000+ authority records** (persons, organisations, places, events, subjects)
+- **7,000+ authority records** (persons, organisations, places, events, subjects)
 - **1,500+ Islamic publications** (periodical issues, books), most with full OCR
-- **860+ academic references**, half with abstracts
+- **1,200+ academic references**, most with abstracts
 - **1,800+ audiovisual items**: francophone web video from Burkina Faso, Togo
   and Benin (harvested from public channels, still growing, searchable by
   channel and reachable through a watch URL), plus 47 deposited Nigerian

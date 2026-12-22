@@ -590,6 +590,17 @@ await call("get_semantic_map", { limit: 200, color_by: "country" }, {
     return null;
   },
 });
+// Response size here follows the corpus (distinct months, newspapers, tags), so
+// only the live dataset shows the worst case: each once passed 20,000 tokens.
+await call("get_temporal_distribution", { granularity: "month", group_by: "newspaper", normalize_by: "scope" }, {
+  structured: true,
+  check: (_p, body) => (body.length < 45_000 ? null : `${body.length} characters is past the response budget`),
+});
+await call("get_semantic_map", { limit: 2000, color_by: "subject" }, {
+  structured: true,
+  check: (p, body) =>
+    body.length < 15_000 && Object.keys(p.groups).every((g) => !g.includes("|")) ? null : "subject groups are whole tag lists",
+});
 // Neighbours of a real article. Also the closest thing this server has to a
 // reprint check: a corpus of syndicated West African press should produce at
 // least one near-duplicate somewhere in a 20-neighbour sweep.

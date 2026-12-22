@@ -271,7 +271,7 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
     { expr: "language", views: ["detail", "fetch", "summary"] },
     { expr: "country", views: ["detail", "fetch", "summary"] },
     { expr: "doi", views: ["detail", "fetch", "summary"] },
-    // Wikidata (983 of 985) and OpenAlex work (444) URLs of the reference.
+    // Wikidata (nearly all) and OpenAlex work (~43%) URLs of the reference.
     { ...sameAsField(["wikidata", "openalex"]), alias: "same_as", views: ["detail", "fetch"] },
     { expr: '"URL"', alias: "external_url", requires: ["URL"], views: ["detail"] },
     { expr: "is_part_of", views: ["detail"] },
@@ -279,6 +279,10 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
     { expr: "provenance", views: ["detail"] },
     { expr: ABSTRACT_SNIPPET_EXPR, alias: "abstract_snippet", requires: ["abstract"], views: ["summary"] },
     { expr: "abstract", alias: "abstract", requires: ["abstract"], views: ["detail", "fetch"], body: true, searchable: true },
+    // The English abstract, on 502 of 1,241 references: searched, never
+    // returned, like the English half of the bilingual summaries. Without it
+    // an English keyword missed French-abstract references that match it.
+    { expr: "abstract_en", views: [], searchable: true },
   ],
 
   documents: [
@@ -329,8 +333,8 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
     },
     { expr: '"Type"', alias: "type", requires: ["Type"], views: ["fetch", "summary"] },
     { expr: "frequency", views: ["fetch", "summary", "list"] },
-    // Wikidata, ORCID and OpenAlex author URLs (Dec 2026: Wikidata on 2,894 of
-    // 6,561 entries; ORCID 121 and OpenAlex 221, persons only). An ORCID or
+    // Wikidata, ORCID and OpenAlex author URLs (Dec 2026: Wikidata on 3,375 of
+    // 7,397 entries; ORCID 211 and OpenAlex 402, persons only). An ORCID or
     // OpenAlex id identifies the AUTHORITY record (usually a scholar), not
     // every press mention linked to it. Kept out of the frequency lists, which
     // rank names rather than resolve them.

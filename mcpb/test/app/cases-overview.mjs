@@ -19,7 +19,7 @@ export function addOverviewCases(CASES) {
     (markup) => {
       if (!markup.includes("1998")) return "missing an x-axis label";
       if (!markup.includes("keyword: charia")) return "missing the filter chip";
-      if (!markup.includes("carry no usable date")) return "did not disclose the undated items";
+      if (!markup.includes("no usable date")) return "did not disclose the undated items";
       return null;
     },
   ]);

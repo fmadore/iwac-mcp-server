@@ -21,7 +21,7 @@ import type { LunarPayload } from "../../viewContract.js";
 // the work.
 import { csv, empty, panels, type ViewResult } from "../shell.js";
 import { bar } from "../svg.js";
-import { fmtInt, fmtShare } from "../theme.js";
+import { fmtInt, fmtShare, sentence } from "../theme.js";
 import { carryFilters } from "./temporal.js";
 
 /** Fallback if the server ever stops sending month_labels. */
@@ -71,6 +71,13 @@ function notable(values: number[], baseline: number): Set<number> {
   return out;
 }
 
+/** Each panel's own baseline and the months that depart from it: a country's
+ * peaks are its own, not those of all countries pooled. */
+function evenSplit(values: number[]) {
+  const value = values.reduce((a, b) => a + b, 0) / 12;
+  return { reference: { value, label: "even split" }, labelled: notable(values, value) };
+}
+
 export function lunarView(p: LunarPayload): ViewResult {
   const numerators = p.distribution_by_group ?? { all: p.distribution ?? {} };
   // Panels come from the union of numerator AND denominator groups, as in the
@@ -101,6 +108,7 @@ export function lunarView(p: LunarPayload): ViewResult {
   const plotted = values.reduce((a, b) => a + b, 0);
   const baseline = plotted / 12;
 
+  const compact = Object.keys(groups).length > 1;
   const body = plotted || hasScope
     ? panels(
         Object.entries(groups).map(([group, counts]) => ({
@@ -118,14 +126,9 @@ export function lunarView(p: LunarPayload): ViewResult {
             }),
             label: p.normalize_by ? "percent" : "items",
             ...(p.normalize_by ? { format: fmtShare } : {}),
-            maxTicks: 12,
+            ...(compact ? { height: 210 } : {}),
             ariaLabel: `${subset} per Hijri month: ${group}`,
-            ...(!p.normalize_by
-              ? {
-                  reference: { value: Object.values(counts).reduce((a, b) => a + b, 0) / 12, label: "even split" },
-                  labelled: notable(values, baseline),
-                }
-              : {}),
+            ...(!p.normalize_by ? evenSplit(months.map((m) => counts[m.key] ?? 0)) : {}),
           }),
         })),
       )
@@ -139,13 +142,14 @@ export function lunarView(p: LunarPayload): ViewResult {
       ? `${top.name} leads at ${fmtInt(top.value)} (${Math.round((top.value / baseline - 1) * 100) >= 0 ? "+" : ""}${Math.round((top.value / baseline - 1) * 100)}% vs an even split).`
       : null;
 
-  const imprecise = p.imprecise_date_count
+  // Said once: the server's own note, when it has one, covers it.
+  const imprecise = p.imprecise_date_count && !p.note?.includes("too imprecise")
     ? `${fmtInt(p.imprecise_date_count)} matching item${p.imprecise_date_count === 1 ? "" : "s"} carry a date too ` +
       "imprecise for a lunar month (year- or month-only) and are absent from these bars — not zero."
     : null;
 
   return {
-    title: `${subset} per Hijri month`,
+    title: `${sentence(subset)} per Hijri month`,
     subtitle: `${fmtInt(p.total_matches ?? 0)} matching · ${fmtInt(plotted)} placed in a lunar month`,
     chips: p.filters,
     body,

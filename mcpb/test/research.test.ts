@@ -59,6 +59,8 @@ test("date bounds reject complete malformed inputs and overlap partial stored da
     assert.ok(validateDateBounds(date).err, date);
   assert.equal(normalizeDateBound("2024-02", "to"), "2024-02-29");
   assert.equal(normalizeDateBound("1900-02", "to"), "1900-02-28");
+  assert.equal(normalizeDateBound("2000-02", "to"), "2000-02-29");
+  assert.equal(normalizeDateBound("1900-02-29", "to"), null);
   assert.equal(normalizeDateBound("2024-03-01T12:30:00+01:00", "from"), "2024-03-01");
   assert.ok(validateDateBounds("2025", "2024").err);
   const where: string[] = [],

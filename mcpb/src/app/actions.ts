@@ -1,15 +1,19 @@
 import type { Action, ViewContext } from "./shell.js";
 
-/** Keep action state independent from whether an operation replaces the view. */
+/**
+ * Keep action state independent from whether an operation replaces the view. A
+ * running button is `aria-disabled`, not `disabled`: disabling the focused
+ * button drops keyboard focus to the page, and a download never gives it back.
+ */
 export function wireActions(root: HTMLElement, actions: Action[], ctx: ViewContext): void {
   for (const action of actions) {
     // Matched on the id itself rather than a `#act-…` selector, so no id can
     // ever be read as selector syntax.
     const button = [...root.querySelectorAll<HTMLButtonElement>("button[id]")].find((b) => b.id === `act-${action.id}`);
     button?.addEventListener("click", async () => {
-      if (button.disabled) return;
+      if (button.getAttribute("aria-disabled") === "true") return;
       const label = button.textContent;
-      button.disabled = true;
+      button.setAttribute("aria-disabled", "true");
       button.textContent = action.busyLabel ?? "Loading…";
       root.querySelector(".action-error")?.remove();
       try {
@@ -26,7 +30,7 @@ export function wireActions(root: HTMLElement, actions: Action[], ctx: ViewConte
         // Downloads and opening a source succeed without a navigation. Only
         // restore the original element: a new view owns its own action state.
         if (button.isConnected) {
-          button.disabled = false;
+          button.removeAttribute("aria-disabled");
           button.textContent = label;
         }
       }

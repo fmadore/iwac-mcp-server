@@ -1,6 +1,25 @@
 import type { BasePayload, ViewResult } from "./shell.js";
 import { esc } from "./theme.js";
 
+/**
+ * One chart as XML. `innerHTML` will not do: it writes `&nbsp;`, which XML does
+ * not define, and a French title full of them made the file unreadable. The
+ * attributes that made marks into buttons are dropped, as nothing listens here.
+ */
+function standalone(svg: Element, y: number, width: number, height: number): string {
+  const copy = svg.cloneNode(true) as Element;
+  for (const el of Array.from(copy.querySelectorAll("[data-key]")))
+    for (const name of ["tabindex", "role", "aria-label", "data-key", "data-key2"]) el.removeAttribute(name);
+  // How far the matrix was scrolled is the page's business, not the figure's.
+  for (const el of Array.from(copy.querySelectorAll("g[style]"))) el.removeAttribute("style");
+  copy.setAttribute("x", "20");
+  copy.setAttribute("y", String(y));
+  copy.setAttribute("width", String(width));
+  copy.setAttribute("height", String(height));
+  copy.setAttribute("style", `width:${width}px;height:${height}px`);
+  return new XMLSerializer().serializeToString(copy);
+}
+
 /** A portable figure includes the context otherwise drawn outside its SVGs. */
 export function chartSvg(root: HTMLElement, result: ViewResult, payload: BasePayload): string {
   const theme = document.documentElement.getAttribute("data-theme") ?? "light";
@@ -41,10 +60,11 @@ export function chartSvg(root: HTMLElement, result: ViewResult, payload: BasePay
     y += 18;
     const panel = svg.closest(".panel");
     const caption = panel?.querySelector("h2")?.textContent || svg.getAttribute("aria-label");
-    if (caption) text(caption, 14);
-    parts.push(`<svg x="20" y="${y}" width="${d.width}" height="${d.height}" style="width:${d.width}px;height:${d.height}px" viewBox="0 0 ${d.width} ${d.height}">${svg.innerHTML}</svg>`);
+    if (caption && caption.toLowerCase() !== result.title.toLowerCase()) text(caption, 14);
+    parts.push(standalone(svg, y, d.width, d.height));
     y += d.height + 8;
-    const legend = svg.nextElementSibling?.matches(".legend") ? svg.nextElementSibling : panel?.querySelector(".legend");
+    const next = svg.closest(".plot")?.nextElementSibling;
+    const legend = next?.matches(".legend") ? next : panel?.querySelector(".legend");
     for (const item of Array.from(legend?.querySelectorAll("li") ?? [])) {
       const swatch = item.querySelector<HTMLElement>(".swatch");
       const color = swatch?.style.backgroundColor || swatch?.style.background || "var(--fg)";

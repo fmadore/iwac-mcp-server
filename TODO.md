@@ -397,13 +397,13 @@
     server answers the lunar tools with "no Hijri date columns in this dataset
     revision".
 
-### References (864 rows)
+### References (1,241 rows)
 
-- [ ] **Auto-tag `subject`** from title+abstract (only 27% tagged today),
+- [ ] **Auto-tag `subject`** from title+abstract (only 37% tagged today),
   aligned to the index `Sujets` controlled vocabulary. The
   `search_references(subject=…)` filter already exists — this raises its
-  coverage from 27% toward the whole subset.
-- [ ] **Backfill missing `abstract`** (51% present) from Crossref (DOI — 31%
+  coverage from 37% toward the whole subset.
+- [ ] **Backfill missing `abstract`** (59% present) from Crossref (DOI — 31%
   have one) and OpenAlex (title match). Fetch *real* abstracts; do not generate
   them from a bare title.
 - [x] **Compute `embedding_abstract`**: done upstream with EmbeddingGemma 2
@@ -413,12 +413,9 @@
 
 ### Publications (1,501 rows)
 
-- [ ] **Extract `tableOfContents` from OCR**: **mostly done (October 2026):**
-  603/1,501 issues now have a TOC + `embedding_tableOfContents`, including all
-  of Islam Hebdo. `semantic_search_publications` and the `matching_toc_entries`
-  path work for those issues. Remaining: An-Nasr Vendredi (318 issues), the
-  other 565 Islam Info issues, and Al Minbar, Al Maoulid Magazine (arabe) and
-  Allahou Akbar (15 issues).
+- [ ] **Extract `tableOfContents` from OCR**: **nearly done (December 2026):**
+  1,183/1,501 issues now have a TOC + `embedding_tableOfContents`. `semantic_search_publications` and the `matching_toc_entries`
+  path work for those issues. Remaining: An-Nasr Vendredi (318 issues).
 - [ ] **Per-issue `descriptionAI`** (2–4 sentences: themes, notable pieces).
   Publications have *no* summary surface at all today.
 - [ ] (stretch) **Article-level publications index** — explode extracted TOCs
@@ -469,7 +466,7 @@
   [#6](https://github.com/fmadore/iwac-mcp-server/issues/6).
 
 - [ ] **Enrich `research-domains.md` with actual IWAC frequency data**
-  Use `list_subjects` (214 subjects), `list_persons`, and `list_locations` to
+  Use `list_subjects` (408 subjects), `list_persons`, and `list_locations` to
   replace manually curated search terms with data-grounded suggestions
   including actual frequencies.
 

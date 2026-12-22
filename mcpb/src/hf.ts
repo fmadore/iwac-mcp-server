@@ -1,12 +1,10 @@
-import { requestSignal } from "./request.js";
+import { requestSignal, waitForSharedWork } from "./request.js";
 import { withCacheLock } from "./cacheLock.js";
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
+import { createReadStream } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Readable, Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
-import type { ReadableStream as WebReadableStream } from "node:stream/web";
+import { setTimeout as delay } from "node:timers/promises";
 import { config, type Subset } from "./config.js";
 import {
   buildCacheManifest,
@@ -151,73 +149,133 @@ function nextTreePage(link: string | null, first: URL): URL | undefined {
 }
 
 /**
- * Download one Hub file to `destPath`, verified before it is trusted.
- *
- * The bytes are hashed as they stream to `<dest>.partial`, then checked
- * against the size and LFS SHA-256 the tree listing gave. Only a file that
- * matches is renamed into place. Without the check, a transfer cut short or
- * corrupted in transit would still be renamed and recorded in the manifest,
- * and the view built over it would fail every query on that subset until
- * the process restarted. A mismatch removes the partial file and throws, so
- * the manifest is not written and the next attempt downloads again.
+ * How a transfer is judged dead. There is no limit on its total time: a slow
+ * link that keeps delivering is working, and cutting it off at a fixed age
+ * would make the largest files (185 MB of articles, 314 MB of encoder weights)
+ * unobtainable on it. An object so tests can shorten the waits.
  */
+export const transferLimits = {
+  /** Silence after which the connection is dropped and resumed. */
+  stallMs: 60_000,
+  /** Failures in a row that brought no new byte. */
+  fruitlessFailures: 3,
+  /** Failures in all, however much each one brought. */
+  failures: 20,
+  retryDelayMs: 1_000,
+};
+
+/** Download one Hub file to `destPath`, verified before it is trusted. */
 async function downloadFile(entry: TreeEntry, destPath: string, onBytes?: (bytes: number) => void): Promise<void> {
   const url = `https://huggingface.co/datasets/${config.datasetRepo}/resolve/${encodeURIComponent(config.datasetRevision)}/${entry.path}`;
-  // Generous timeout: the largest subset is ~185 MB and may run on slow links.
-  const res = await fetch(url, { headers: authHeaders(), signal: networkSignal(15 * 60_000) });
-  checkAccess(res);
-  await saveVerified(res, destPath, { path: entry.path, size: entry.size, sha256: remoteSha256(entry) }, onBytes);
+  const expected = { path: entry.path, size: entry.size, sha256: remoteSha256(entry) };
+  await downloadVerified(url, destPath, expected, { headers: authHeaders(), onBytes });
 }
 
 /**
- * Download a pinned Hub file to `destPath`, verified as `downloadFile` does.
- * The caller supplies the signal: the query encoder's weights are fetched by
- * shared work that must outlive the request that first asked for them.
+ * Download a Hub file to `destPath`, resuming where a broken transfer stopped.
+ *
+ * The bytes are hashed as they arrive in `<dest>.partial`, then checked
+ * against the expected size and SHA-256. Only a file that matches is renamed
+ * into place. Without the check, a transfer cut short or corrupted in transit
+ * would still be renamed and recorded in the manifest, and the view built over
+ * it would fail every query on that subset until the process restarted. Any
+ * failure removes the partial file and throws, so the manifest is not written
+ * and the next attempt starts again.
  */
 export async function downloadVerified(
   url: string,
   destPath: string,
-  expected: { path: string; size: number; sha256: string },
-  signal: AbortSignal,
-): Promise<void> {
-  await saveVerified(await fetch(url, { signal }), destPath, expected);
-}
-
-async function saveVerified(
-  res: Response,
-  destPath: string,
   expected: { path: string; size?: number; sha256?: string },
-  onBytes?: (bytes: number) => void,
+  options: { headers?: HeadersInit; onBytes?: (bytes: number) => void } = {},
 ): Promise<void> {
-  const body = res.body;
-  if (!res.ok || !body) {
-    throw new Error(`Failed to download ${expected.path}: HTTP ${res.status}`);
-  }
   await fs.mkdir(path.dirname(destPath), { recursive: true });
   const tmp = `${destPath}.${process.pid}.${randomUUID()}.partial`;
-  const hash = createHash("sha256");
+  const file = await fs.open(tmp, "w");
+  let hash = createHash("sha256");
   let bytes = 0;
-  const meter = new Transform({
-    transform(chunk: Buffer, _encoding, done) {
-      hash.update(chunk);
-      bytes += chunk.length;
-      onBytes?.(bytes);
-      done(null, chunk);
-    },
-  });
   try {
-    await pipeline(Readable.fromWeb(body as WebReadableStream), meter, createWriteStream(tmp));
+    let fruitless = 0;
+    for (let failures = 0; ; ) {
+      const before = bytes;
+      try {
+        await transfer();
+        break;
+      } catch (err) {
+        requestSignal()?.throwIfAborted();
+        // Nothing arrived yet, or the Hub answered with a refusal: a retry
+        // would only delay the caller's fallback to its cached copy.
+        if (bytes === 0 || err instanceof HuggingFaceAccessError) throw err;
+        failures++;
+        fruitless = bytes > before ? 0 : fruitless + 1;
+        if (fruitless >= transferLimits.fruitlessFailures || failures >= transferLimits.failures) throw err;
+        console.error(`[iwac] ${expected.path}: transfer interrupted at ${bytes} bytes, resuming. ${(err as Error).message}`);
+        await delay(transferLimits.retryDelayMs, undefined, { signal: requestSignal() });
+      }
+    }
     if (expected.size !== undefined && bytes !== expected.size) {
       throw new Error(`Download of ${expected.path} is ${bytes} bytes, but the Hub lists ${expected.size}`);
     }
     if (expected.sha256 !== undefined && hash.digest("hex") !== expected.sha256) {
       throw new Error(`Download of ${expected.path} does not match its SHA-256 on the Hub`);
     }
+    await file.close();
+    await fs.rename(tmp, destPath);
   } catch (err) {
+    await file.close().catch(() => {});
     await fs.rm(tmp, { force: true });
     throw err;
   }
-  await fs.rename(tmp, destPath);
+
+  /** One connection: from the first missing byte to the end of the file. */
+  async function transfer(): Promise<void> {
+    const stalled = new AbortController();
+    const parent = requestSignal();
+    const signal = parent ? AbortSignal.any([parent, stalled.signal]) : stalled.signal;
+    let timer: NodeJS.Timeout | undefined;
+    const waitForData = () => {
+      clearTimeout(timer);
+      const { stallMs } = transferLimits;
+      timer = setTimeout(
+        () => stalled.abort(new Error(`No data from the Hub for ${Math.round(stallMs / 1000)} s (${expected.path})`)),
+        stallMs,
+      );
+    };
+    const headers = new Headers(options.headers);
+    if (bytes) {
+      headers.set("Range", `bytes=${bytes}-`);
+      headers.set("Accept-Encoding", "identity"); // offsets count the file's own bytes
+    }
+    try {
+      waitForData();
+      const res = await fetch(url, { headers, signal });
+      checkAccess(res);
+      if (!res.ok || !res.body) throw new Error(`Failed to download ${expected.path}: HTTP ${res.status}`);
+      if (bytes && !(res.status === 206 && res.headers.get("content-range")?.startsWith(`bytes ${bytes}-`))) {
+        // The range was ignored, so this is the file from its first byte.
+        await file.truncate(0);
+        hash = createHash("sha256");
+        bytes = 0;
+      }
+      const reader = res.body.getReader();
+      try {
+        while (true) {
+          waitForData();
+          const { done, value } = await waitForSharedWork(reader.read(), signal);
+          if (done) return;
+          clearTimeout(timer); // a slow disk is not a silent Hub
+          await file.write(value, 0, value.length, bytes);
+          hash.update(value);
+          bytes += value.length;
+          options.onBytes?.(bytes);
+        }
+      } catch (err) {
+        await Promise.race([reader.cancel().catch(() => {}), delay(100)]);
+        throw err;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 }
 
 async function manifestComplete(localDir: string, manifest: CacheManifest): Promise<boolean> {
@@ -412,37 +470,42 @@ export interface SubsetFiles {
 export async function ensureSubset(subset: Subset): Promise<SubsetFiles> {
   const directory = path.join(config.cacheDir, subset);
   await fs.mkdir(directory, { recursive: true });
-  if (config.offline) return ensureSubsetUnlocked(subset);
-  return withCacheLock(directory, () => ensureSubsetUnlocked(subset));
-}
-
-async function ensureSubsetUnlocked(subset: Subset): Promise<SubsetFiles> {
-  const localDir = path.join(config.cacheDir, subset);
-  await fs.mkdir(localDir, { recursive: true });
 
   // Offline mode: trust the cache as-is, no metadata refresh, no pruning.
   if (config.offline) {
-    const files = await cachedFiles(localDir);
+    const files = await cachedFiles(directory);
     if (files.length > 0)
       return { files, downloaded: false, provenance: await describeFiles(subset, files, "offline") };
-    throw new Error(`IWAC_OFFLINE is set but there are no cached parquet files for ${subset} in ${localDir}`);
+    throw new Error(`IWAC_OFFLINE is set but there are no cached parquet files for ${subset} in ${directory}`);
   }
 
-  let tree: TreeEntry[];
+  // Settled before anything is written, so it can only be an earlier, complete
+  // copy and never the first half of a download that then failed.
+  const cached = await cachedFiles(directory).catch(() => []);
   try {
-    tree = await listTree(subset);
+    return await withCacheLock(directory, () => fetchCurrent(subset, directory), {
+      // With a copy to serve, do not wait out another process's download.
+      maxWaitMs: cached.length ? 30_000 : undefined,
+    });
   } catch (err) {
-    if (err instanceof HuggingFaceAccessError) throw err;
-    const files = await cachedFiles(localDir);
-    if (files.length > 0) {
-      console.error(
-        `[iwac] warning: failed to refresh Hugging Face metadata for ${subset}; using cached parquet files in ${localDir}. ` +
-          `Freshness could not be verified. ${(err as Error).message}`,
-      );
-      return { files, downloaded: false, provenance: await describeFiles(subset, files, "cached; refresh failed") };
-    }
-    throw err;
+    // An outage, a transfer that died, a corrupt file, a full disk or a lock
+    // left behind must not cost the reader data that is already here.
+    if (isDatasetAccessError(err) || requestSignal()?.aborted || !cached.length) throw err;
+    console.error(
+      `[iwac] warning: could not refresh ${subset} from Hugging Face; using the cached copy in ${directory}. ` +
+        `Freshness could not be verified. ${(err as Error).message}`,
+    );
+    return {
+      files: cached,
+      downloaded: false,
+      provenance: await describeFiles(subset, cached, "cached; refresh failed"),
+    };
   }
+}
+
+/** Bring the cache level with the Hub, under the directory's lock. */
+async function fetchCurrent(subset: Subset, localDir: string): Promise<SubsetFiles> {
+  const tree = await listTree(subset);
   const parquetFiles = tree.filter((e) => e.type === "file" && e.path.endsWith(".parquet"));
   if (parquetFiles.length === 0) {
     throw new Error(`No parquet files found for subset ${subset}`);

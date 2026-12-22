@@ -38,18 +38,18 @@ export function resolveLimit(v: number | undefined, def: number, max: number, re
   return { value, requested: v, capped: v !== undefined && v !== value, max, reason };
 }
 
+/** One sentence saying that `name` was clamped, or "" when it was not. */
+export function limitSentence(limit: ResolvedLimit, name = "limit"): string {
+  if (!limit.capped || limit.requested === undefined) return "";
+  const bound = limit.requested > limit.max ? `exceeds the maximum ${limit.max}` : "is below the minimum 1";
+  return `Requested ${name} ${limit.requested} ${bound}; applied ${limit.value}.${limit.reason && limit.requested > limit.max ? ` ${limit.reason}` : ""}`;
+}
+
 /** The visible-cap fields (`requested_limit` + `limit_warning`) for a clamped
  * limit, or {} when nothing was clamped. Single source of the warning wording. */
 export function limitWarning(limit: ResolvedLimit): Record<string, unknown> {
   if (!limit.capped || limit.requested === undefined) return {};
-  const requested = limit.requested;
-  return {
-    requested_limit: requested,
-    limit_warning:
-      requested > limit.max
-        ? `Requested limit ${requested} exceeds the maximum ${limit.max}; applied ${limit.value}.${limit.reason ? ` ${limit.reason}` : ""}`
-        : `Requested limit ${requested} is below the minimum 1; applied ${limit.value}.`,
-  };
+  return { requested_limit: limit.requested, limit_warning: limitSentence(limit) };
 }
 
 /**

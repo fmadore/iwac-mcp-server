@@ -5,7 +5,7 @@ import { ensureView, q, query, queryOne, queryScalarSingle, viewName } from "../
 import type { Subset } from "../../config.js";
 import { itemAt } from "../../checked.js";
 import { CHARTS_UI_META, VIEW } from "../appUi.js";
-import { COUNTRIES, errorResult, sourceYears, toolMeta, validateEnum, type Server } from "../_shared.js";
+import { COUNTRIES, emptySelectionNote, errorResult, joinNotes, limitSentence, resolveLimit, sourceYears, toolMeta, validateEnum, type Server } from "../_shared.js";
 import { AGG_SUBSETS, aggregateFilters, filterInputs, withScope, explode, PIPE_FIELDS } from "./shared.js";
 
 /**
@@ -79,7 +79,8 @@ export function registerDistributionsTools(server: Server): void {
           valid_values: RANKABLE_FIELDS.filter((f) => schema.has(f)),
         });
       }
-      const topN = Math.max(1, Math.min(100, args.top_n ?? 25));
+      const top = resolveLimit(args.top_n, 25, 100);
+      const topN = top.value;
 
       const filters = aggregateFilters(subset, schema, { ...args, country: country.canonical });
       if (filters.err) return errorResult(filters.err);
@@ -134,11 +135,14 @@ export function registerDistributionsTools(server: Server): void {
           payload.coverage_by_year = coverage;
         }
 
-        if (PIPE_FIELDS.has(field) && filled) {
-          payload.note =
+        const note = joinNotes(
+          await emptySelectionNote(subset, schema, total, args),
+          limitSentence(top, "top_n"),
+          PIPE_FIELDS.has(field) && filled > 0 &&
             `'${field}' is multi-valued: counts sum to more than ${filled} because an item with several values ` +
-            `is counted under each.`;
-        }
+              `is counted under each.`,
+        );
+        if (note) payload.note = note;
         return chartResult(payload);
       });
     },
@@ -176,7 +180,8 @@ export function registerDistributionsTools(server: Server): void {
       }
       // 30 x 30 is 900 cells; beyond that the matrix stops being readable and
       // starts being a payload.
-      const topN = Math.max(2, Math.min(30, args.top_n ?? 15));
+      const top = resolveLimit(args.top_n, 15, 30);
+      const topN = Math.max(2, top.value);
 
       const filters = aggregateFilters(subset, schema, { ...args, country: country.canonical });
       if (filters.err) return errorResult(filters.err);
@@ -188,7 +193,7 @@ export function registerDistributionsTools(server: Server): void {
 
         // Explode once into (item, value), then self-join on the item. Restricting
         // to the top-N values BEFORE the join keeps it a 900-cell problem instead
-        // of a 214x214 one.
+        // of one as wide as the vocabulary.
         const pairs = `
           WITH v AS (
             SELECT "o:id" AS id, trim(raw) AS value
@@ -240,9 +245,12 @@ export function registerDistributionsTools(server: Server): void {
           values: topRows.map((r) => ({ value: String(r.value), count: Number(r.n) })),
           matrix,
           top_pairs: topPairs,
-          note:
+          note: joinNotes(
+            await emptySelectionNote(subset, schema, total, args),
+            limitSentence(top, "top_n"),
             `Matrix covers the ${values.length} most frequent '${field}' values only; pairs outside that set are ` +
             `not counted. The diagonal is each value's own item count.`,
+          ),
         });
       });
     },

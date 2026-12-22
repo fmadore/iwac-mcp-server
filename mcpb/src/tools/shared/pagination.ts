@@ -1,5 +1,6 @@
 import { query, queryScalarSingle, viewName, type Bindable, type Row } from "../../db.js";
 import type { Subset } from "../../config.js";
+import { foldSql } from "./fold.js";
 import { type ResolvedLimit, limitWarning } from "./limits.js";
 
 // -----------------------------------------------------------------------------
@@ -132,7 +133,7 @@ export async function nearMissValues(
   const values = pipeJoined
     ? `SELECT DISTINCT trim(unnest(str_split(coalesce(${col}, ''), '|'))) AS value FROM ${viewName(subset)}`
     : `SELECT DISTINCT trim(${col}) AS value FROM ${viewName(subset)}`;
-  const score = "jaro_winkler_similarity(strip_accents(lower(value)), strip_accents(lower(?)))";
+  const score = `jaro_winkler_similarity(${foldSql("value")}, ${foldSql("?")})`;
   const rows = await query(
     `SELECT value FROM (${values}) WHERE value <> '' AND ${score} >= 0.85 ORDER BY ${score} DESC, value LIMIT 5`,
     [value.trim(), value.trim()],
@@ -155,4 +156,26 @@ export async function didYouMean(
     Object.entries({ subject, newspaper }).filter(([, values]) => values.length),
   );
   return Object.keys(found).length ? { did_you_mean: found } : {};
+}
+
+/**
+ * What an aggregate that counted nothing says in its `note`: the hint a list
+ * carries as `hint` and `did_you_mean`. A chart of nothing otherwise reads as
+ * an absence in the collection when one misspelt filter excluded everything.
+ */
+export async function emptySelectionNote(
+  subset: Subset,
+  schema: Set<string>,
+  total: number,
+  filters: { subject?: string; newspaper?: string },
+): Promise<string> {
+  if (total > 0) return "";
+  const { did_you_mean: near = {} } = await didYouMean(subset, schema, filters);
+  const close = Object.entries(near).map(([field, values]) => ` Close stored ${field} values: ${values.join(" | ")}.`);
+  return EMPTY_FILTER_HINT + close.join("");
+}
+
+/** One `note` out of the sentences that apply, or undefined for none. */
+export function joinNotes(...parts: (string | undefined | false)[]): string | undefined {
+  return parts.filter(Boolean).join(" ") || undefined;
 }

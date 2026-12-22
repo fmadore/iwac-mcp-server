@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { hasQuotedPhrase, keywordTerms } from "./filters.js";
+import { foldKey, foldText, termMatcher } from "./fold.js";
 import { CHARACTER_LIMIT, resolveLimit } from "./limits.js";
 
 /** The `offset` input of the four full-text tools; see pageText. */
@@ -93,55 +95,27 @@ export function continueMessage(page: TextPage, tool?: string): string {
   );
 }
 
-/**
- * Accent/case-fold a string for in-JS matching. Mirrors the SQL-side
- * strip_accents(lower()) so keyword-excerpt extraction agrees with what the SQL
- * search matched. Input is NFC-normalised first: SQL strip_accents also folds
- * DECOMPOSED accents (e + U+0301), but the per-char regex below only sees
- * precomposed ones — without the normalize, an NFD OCR blob that search_articles
- * matched would report "keyword not found" on the excerpt path.
- *
- * Index-stability: for NFC input the fold maps each UTF-16 unit to exactly one
- * unit, so offsets into the folded string remain valid in the (NFC) original —
- * keywordExcerpts relies on this and normalises its haystack before slicing.
- *
- * The character class spans BOTH Latin blocks DuckDB's strip_accents folds:
- * Latin-1 Supplement + Latin Extended-A/B (U+00C0–U+024F, the French accents)
- * AND Latin Extended Additional (U+1E00–U+1EFF), which carries the dot-below /
- * dot-above letters used by scholarly Arabic transliteration (ḥadīth, Ṣūfī,
- * Muḥammad) and by Yoruba/Igbo orthography (Ẹ, ọ, ṣ). Omitting the second block
- * desynchronised the two folds: SQL matched `Muhammad` against an OCR blob
- * containing `Muḥammad`, then the excerpt path folded only the query and
- * reported "keyword not found in full text" for an item search had just returned.
- *
- * U+0130 (İ, dotted capital I) is mapped to a plain I before lowercasing
- * because it is the ONE code point whose toLowerCase() is longer than itself
- * ("i" + combining dot, two units). Left alone, each occurrence shifted every
- * later excerpt offset by one. DuckDB folds it to a bare "i", so this also keeps
- * the two folds in agreement.
- */
-export function foldText(s: string): string {
-  return s
-    .normalize("NFC")
-    .replace(/\u0130/g, "I")
-    .toLowerCase()
-    .replace(/[À-ɏḀ-ỿ]/g, (c) => c.normalize("NFD")[0] ?? c);
-}
-
 /** The table-of-contents entries (paragraph-separated) containing the keyword,
  * accent-insensitively, or any of the terms a keyword requires (a record
  * matches when its text holds every term, but one TOC entry rarely does). */
 export function extractMatchingTocEntries(toc: string, keyword: string | readonly string[]): string {
-  const needles = (typeof keyword === "string" ? [keyword] : keyword).map(foldText).filter(Boolean);
-  if (!toc || !needles.length) return "";
+  const terms = (typeof keyword === "string" ? [keyword] : keyword).filter((term) => foldKey(term));
+  if (!toc || !terms.length) return "";
   const entries = toc.split(/\n\n+/).map((s) => s.trim()).filter(Boolean);
-  return entries.filter((e) => needles.some((kw) => foldText(e).includes(kw))).join("\n\n");
+  return entries
+    .filter((entry) => {
+      const folded = foldText(entry);
+      return terms.some((term) => termMatcher(term, folded)?.test(folded));
+    })
+    .join("\n\n");
 }
 
 export interface ExcerptResult {
   excerpts: string[];
   excerpts_returned: number;
   match_count: number;
+  /** Matches per term, when the keyword was read as several (see keywordExcerpts). */
+  matches_by_term?: Record<string, number>;
   note?: string;
   /** Set when `context_chars`/`max_excerpts` were clamped into their legal range. */
   parameter_note?: string;
@@ -162,17 +136,39 @@ function clampNote(opts: { contextChars?: number; maxExcerpts?: number }, applie
   return notes.length ? `${notes.join("; ")}.` : undefined;
 }
 
+/** The non-overlapping matches of one term: how many, and where the first
+ * `keep` windows' worth start. A common term must not allocate an array
+ * proportional to the length of a million-character issue. */
+function findTerm(folded: string, term: string, keep: number, half: number) {
+  const spans: { start: number; end: number }[] = [];
+  let count = 0;
+  let coveredUntil = -1;
+  for (const m of folded.matchAll(termMatcher(term, folded) ?? /(?!)/g)) {
+    count++;
+    if (m.index < coveredUntil || spans.length >= keep) continue;
+    const end = m.index + m[0].length;
+    spans.push({ start: m.index, end });
+    coveredUntil = end + half;
+  }
+  return { term, count, spans };
+}
+
 /**
- * Keyword-in-context retrieval for a long OCR blob: find every accent-insensitive
- * match and return a window of `context_chars` (half each side) around each, up to
+ * Keyword-in-context retrieval for a long OCR blob: find every match and return
+ * a window of `context_chars` (half each side) around each, up to
  * `max_excerpts` / CHARACTER_LIMIT total. Lets the model read just the relevant
  * passages of a long document/issue instead of the whole (capped) OCR. Shared by
  * get_publication_fulltext, get_document, and get_article.
  *
- * Accent/case-folding is index-stable for NFC text (foldText maps each UTF-16
- * unit to exactly one unit), so the OCR is NFC-normalised up front and sliced in
- * that form — match offsets stay valid and excerpt extraction agrees with the
- * accent-insensitive SQL search that found the item.
+ * The keyword follows the rule the search tools apply (keywordTerms), so the
+ * keyword that found an item also finds its passages: a "quoted phrase" is
+ * looked for without its quotes. Unquoted words are first tried as the phrase
+ * they form, and only when that phrase does not occur does each word get
+ * excerpts of its own, in turn, so a common one cannot use up the page.
+ *
+ * Folding is index-stable for NFC text (foldText maps each UTF-16 unit to
+ * exactly one unit), so the OCR is NFC-normalised up front and sliced in that
+ * form.
  */
 export function keywordExcerpts(
   ocr: string,
@@ -182,67 +178,69 @@ export function keywordExcerpts(
   const contextChars = Math.max(200, Math.min(opts.contextChars ?? 2000, 5000));
   const maxExcerpts = resolveLimit(opts.maxExcerpts, 10, 25).value;
   const half = Math.floor(contextChars / 2);
-  ocr = ocr.normalize("NFC"); // keep fold offsets valid in the sliced text
-  const haystack = foldText(ocr);
-  const needle = foldText(keyword);
-
-  // indexOf("", position) keeps returning the end of the string even when
-  // position is past it. Reject blank needles before that loop can run forever.
-  if (!needle.trim()) {
+  const terms = keywordTerms(keyword).filter((term) => foldKey(term));
+  const asPhrase = !hasQuotedPhrase(keyword) && foldKey(keyword) !== "";
+  if (!terms.length && !asPhrase) {
     return { excerpts: [], excerpts_returned: 0, match_count: 0, note: "A nonempty keyword is required" };
   }
+  ocr = ocr.normalize("NFC"); // keep fold offsets valid in the sliced text
+  const folded = foldText(ocr);
+  const find = (term: string) => findTerm(folded, term, maxExcerpts, half);
 
-  // Count every match, retaining only the bounded context windows. Common
-  // one-character terms must not allocate an array proportional to OCR length.
-  const excerpts: string[] = [];
-  let matchCount = 0;
-  let coveredUntil = -1;
-  let totalChars = 0;
-  let capped = false;
-  let pos = 0;
-  while (pos <= haystack.length - needle.length) {
-    const idx = haystack.indexOf(needle, pos);
-    if (idx === -1) break;
-    matchCount++;
-    pos = idx + needle.length;
-    if (idx < coveredUntil) continue;
-    if (excerpts.length >= maxExcerpts || totalChars >= CHARACTER_LIMIT) {
-      capped = true;
-      continue;
-    }
-    const start = codePointBoundary(ocr, Math.max(0, idx - half));
-    const end = codePointBoundary(ocr, Math.min(ocr.length, idx + needle.length + half));
-    let ex = ocr.slice(start, end);
-    if (start > 0) ex = `...${ex}`;
-    if (end < ocr.length) ex += "...";
-    excerpts.push(ex);
-    totalChars += ex.length;
-    coveredUntil = end;
-  }
+  const phrase = asPhrase ? find(keyword.trim()) : undefined;
+  const found = phrase?.count ? [phrase] : terms.map(find);
+  const matchCount = found.reduce((sum, f) => sum + f.count, 0);
   const parameterNote = clampNote(opts, { contextChars, maxExcerpts });
+  const extra = parameterNote ? { parameter_note: parameterNote } : {};
   if (matchCount === 0) {
     return {
       excerpts: [],
       excerpts_returned: 0,
       match_count: 0,
       note: `Keyword '${keyword}' not found in full text`,
-      ...(parameterNote ? { parameter_note: parameterNote } : {}),
+      ...extra,
     };
   }
 
-  const result: ExcerptResult = {
-    excerpts,
-    excerpts_returned: excerpts.length,
-    match_count: matchCount,
-    ...(parameterNote ? { parameter_note: parameterNote } : {}),
-  };
-  if (capped) {
+  // One window per term in turn, skipping a match an earlier window shows.
+  const windows: { start: number; end: number }[] = [];
+  let totalChars = 0;
+  for (let round = 0; round < maxExcerpts; round++) {
+    for (const { spans } of found) {
+      const span = spans[round];
+      if (!span || windows.some((w) => span.start >= w.start && span.end <= w.end)) continue;
+      if (windows.length >= maxExcerpts || totalChars >= CHARACTER_LIMIT) continue;
+      const start = codePointBoundary(ocr, Math.max(0, span.start - half));
+      const end = codePointBoundary(ocr, Math.min(ocr.length, span.end + half));
+      windows.push({ start, end });
+      totalChars += end - start;
+    }
+  }
+  windows.sort((a, b) => a.start - b.start);
+  const excerpts = windows.map(
+    ({ start, end }) => `${start > 0 ? "..." : ""}${ocr.slice(start, end)}${end < ocr.length ? "..." : ""}`,
+  );
+
+  const result: ExcerptResult = { excerpts, excerpts_returned: excerpts.length, match_count: matchCount, ...extra };
+  if (found.length > 1) result.matches_by_term = Object.fromEntries(found.map((f) => [f.term, f.count]));
+  // Capped when some match lies outside every window returned.
+  if (found.some(({ term }) => termOutside(folded, term, windows))) {
     result.truncated = true;
     result.truncation_message =
       `Showing ${excerpts.length} excerpts for ${matchCount} matches. ` +
       `Use a more specific keyword, or raise max_excerpts (max 25).`;
   }
   return result;
+}
+
+/** Whether some match of `term` lies in none of the (sorted) windows. */
+function termOutside(folded: string, term: string, windows: { start: number; end: number }[]): boolean {
+  let i = 0;
+  for (const m of folded.matchAll(termMatcher(term, folded) ?? /(?!)/g)) {
+    while ((windows[i]?.end ?? Number.POSITIVE_INFINITY) <= m.index) i++;
+    if (m.index < (windows[i]?.start ?? Number.POSITIVE_INFINITY)) return true;
+  }
+  return false;
 }
 
 /**

@@ -7,12 +7,12 @@ import { resolveSentimentModel, sentimentCols } from "../shared/sentiment.js";
 import { q, query, viewName } from "../../db.js";
 import {
   EMPTY_KEYWORD_ERROR,
-  foldedEquals,
   keywordHasNoTerms,
   keywordTerms,
   MAX_KEYWORD_TERMS,
   pipeValueEquals,
 } from "../shared/filters.js";
+import { foldedEquals } from "../shared/fold.js";
 import { hijriFilter, requireHijriColumns, resolveHijriMonth } from "../shared/calendar.js";
 import {
   COUNTRIES,

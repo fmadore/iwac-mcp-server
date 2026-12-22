@@ -24,7 +24,7 @@ export async function selectionExportHostChecks({ fail, dom, rootEl, elements, o
       fail("pair selector changed the chosen pair, field or top-level scope");
     if(pair) await answer(pair,payload);
     outbound.length=0;
-    rootEl.querySelector('[data-key="Central"][data-key2="Marginal"]')?.dispatchEvent(new dom.window.Event("click"));await flush();
+    rootEl.querySelector('[data-key="Central"][data-key2="Marginal"]')?.dispatchEvent(new dom.window.Event("click", { bubbles: true }));await flush();
     const drill = take((m)=>m.method==="tools/call");
     const exact = drill?.params.arguments.selection?.exact;
     if(exact?.["centrality:alpha"]?.[0]!=="Central" || exact?.["centrality:beta"]?.[0]!=="Marginal" || exact?.scored_by || exact?.spatial?.[0]!=="Cotonou")
@@ -51,7 +51,7 @@ export async function selectionExportHostChecks({ fail, dom, rootEl, elements, o
       rows: [{ source: "Niger|Nigeria", year: "2015", total: 1, fulltext: 1 }],
     });
     outbound.length = 0;
-    rootEl.querySelector('[data-key="Niger|Nigeria"]')?.dispatchEvent(new dom.window.Event("click"));
+    rootEl.querySelector('[data-key="Niger|Nigeria"]')?.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
     await flush();
     const call = take((m) => m.method === "tools/call");
     if (call?.params.arguments.selection?.exact?.country_raw?.[0] !== "Niger|Nigeria")
@@ -91,7 +91,7 @@ export async function selectionExportHostChecks({ fail, dom, rootEl, elements, o
     await renderPayload({view:"reader", id:"articles:1",title:"Source",text:"Text",url:"https://islam.zmo.de/source"});
     const open = await press("act-source", "ui/open-link");
     if(open){deliver({jsonrpc:"2.0",id:open.id,result:{}});await flush();}
-    if(elements.get("act-source")?.disabled || elements.get("act-source")?.textContent !== "Open canonical source")
+    if(elements.get("act-source")?.hasAttribute("aria-disabled") || elements.get("act-source")?.textContent !== "Open canonical source")
       fail("successful source opening left its button busy");
     if(rootEl.querySelector(".source-url")?.getAttribute("value") !== "https://islam.zmo.de/source")
       fail("reader lost selectable source URL fallback");
@@ -117,7 +117,7 @@ export async function selectionExportHostChecks({ fail, dom, rootEl, elements, o
       const sidecar = citation.params.contents.find((f)=>f.resource.uri.endsWith(".manifest.json"));
       if(JSON.stringify(JSON.parse(sidecar?.resource.text ?? "{}"))!==JSON.stringify(manifest)) fail("citation download lost its selection manifest");
       deliver({jsonrpc:"2.0",id:citation.id,result:{}});await flush();
-      if(elements.get("act-export")?.disabled) fail("citation export cannot be repeated");
+      if(elements.get("act-export")?.hasAttribute("aria-disabled")) fail("citation export cannot be repeated");
     }
   }
 
@@ -129,12 +129,12 @@ export async function selectionExportHostChecks({ fail, dom, rootEl, elements, o
     if(call){
       const svg = call.params.contents[0]?.resource?.text ?? "";
       if(!svg.includes("<style>") || !svg.includes(".tick")) fail("SVG export lost its real bundled stylesheet");
-      if(!svg.includes("Selection: keyword: scope-test") || !svg.includes("carry no usable date")) fail("SVG export dropped scope/caveat");
+      if(!svg.includes("Selection: keyword: scope-test") || !svg.includes("no usable date")) fail("SVG export dropped scope/caveat");
       const parsed = parseHTML(svg).document;
       const visibleText = [...parsed.querySelectorAll("text")].map(x=>x.textContent);
       if(!visibleText.includes("Benin") || !visibleText.includes("Togo")) fail("SVG export has no visible series legend");
       deliver({jsonrpc:"2.0",id:call.id,result:{}});await flush();
-      if(elements.get("act-svg")?.disabled) fail("SVG export action cannot be repeated");
+      if(elements.get("act-svg")?.hasAttribute("aria-disabled")) fail("SVG export action cannot be repeated");
     }
   }
 

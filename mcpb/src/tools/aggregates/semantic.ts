@@ -13,6 +13,9 @@ import { CHARTS_UI_META, VIEW, WIDE_UI_META } from "../appUi.js";
 import {
   codePointBoundary,
   COUNTRIES,
+  emptySelectionNote,
+  joinNotes,
+  limitSentence,
   DEFAULT_SENTIMENT_MODEL,
   errorResult,
   canonicalUrl,
@@ -89,6 +92,22 @@ const RELATED_SUBSETS: readonly Subset[] = ["articles", "documents"];
 function clipTitle(value: unknown): string {
   const s = value == null ? "" : String(value).trim();
   return s.length <= 70 ? s : `${s.slice(0, codePointBoundary(s, 69))}…`;
+}
+
+/** Groups the model's copy of a map lists; the chart receives every point. */
+const MAX_GROUPS = 40;
+
+/**
+ * One tag per pipe-joined cell: whichever of its tags most of the cells share.
+ * Grouping by the whole cell gave nearly every article a group of its own
+ * (they average 8.5 subjects), so the legend was as long as the sample.
+ */
+function leadingTags(cells: string[]): string[] {
+  const tags = cells.map((cell) => [...new Set(cell.split("|").map((tag) => tag.trim()).filter(Boolean))]);
+  const freq = new Map<string, number>();
+  for (const tag of tags.flat()) freq.set(tag, (freq.get(tag) ?? 0) + 1);
+  const rank = (tag: string) => freq.get(tag) ?? 0;
+  return tags.map((own) => own.sort((a, b) => rank(b) - rank(a) || (a < b ? -1 : 1))[0] ?? "");
 }
 
 const SEMANTIC_MAP_OUTPUT = z.object({
@@ -172,7 +191,13 @@ export function registerSemanticTools(server: Server): void {
       // `colorBy` is the name echoed back; `colorCol` is the dataset column it
       // reads. They differ for `polarity`, whose column carries the model name.
       const colorCol = colorV.canonical ? colorColumn(colorV.canonical) : undefined;
-      const colorBy = colorCol && schema.has(colorCol) ? colorV.canonical : undefined;
+      const colorBy = colorV.canonical;
+      if (colorCol && !schema.has(colorCol)) {
+        return errorResult({
+          error: `color_by '${colorBy}' is not available for subset '${subset}'`,
+          valid_values: COLOR_FIELDS.filter((f) => schema.has(colorColumn(f))),
+        });
+      }
       // 2,000 x 768 doubles is ~12 MB and ~1 s of power iteration; past that the
       // scatter is an unreadable smear anyway. The default is deliberately low:
       // every point costs payload, and 300 already fills a 760px frame.
@@ -232,6 +257,9 @@ export function registerSemanticTools(server: Server): void {
           ...(colorBy ? { group: r.grp == null ? "" : String(r.grp) } : {}),
         });
       }
+      if (colorBy === "subject") {
+        for (const [i, group] of leadingTags(kept.map((k) => String(k.group))).entries()) itemAt(kept, i).group = group;
+      }
       const sampling = {
         eligible_embeddings: eligible,
         invalid_embeddings: invalid,
@@ -251,7 +279,10 @@ export function registerSemanticTools(server: Server): void {
           ...sampling,
           explained_variance: [0, 0],
           points: [],
-          note: "No usable embedding remains after validation in this selection.",
+          note: joinNotes(
+            await emptySelectionNote(subset, schema, total, args),
+            "No usable embedding remains after validation in this selection.",
+          ) as string,
         });
       }
 
@@ -273,13 +304,15 @@ export function registerSemanticTools(server: Server): void {
       // artefact of this projection, and the note already says the axes are not
       // the published UMAP landscape. How many items fall in each group IS a
       // fact, and it is the question a reader of the map would ask.
-      const groups: Record<string, number> = {};
+      const tally: Record<string, number> = {};
       if (colorBy) {
         for (const p of plotted) {
           const g = String((p as { group?: string }).group ?? "");
-          if (g) groups[g] = (groups[g] ?? 0) + 1;
+          if (g) tally[g] = (tally[g] ?? 0) + 1;
         }
       }
+      const ranked = Object.entries(tally).sort(([a, m], [b, n]) => n - m || (a < b ? -1 : 1));
+      const groups = Object.fromEntries(ranked.slice(0, MAX_GROUPS));
 
       // The coordinates go to the chart only: ~11.5k tokens of the ~11.7k this
       // tool used to spend, for data the model cannot read. See viewResult.
@@ -293,7 +326,11 @@ export function registerSemanticTools(server: Server): void {
           ...sampling,
           ...(colorBy ? { color_by: colorBy, groups } : {}),
           explained_variance: [round(explained[0]), round(explained[1])],
-          note:
+          note: joinNotes(
+            colorBy === "subject" &&
+              "An item has several subjects; it is coloured and counted under the one most frequent in this sample. Use get_field_distribution to count tags.",
+            ranked.length > MAX_GROUPS &&
+              `'groups' lists the ${MAX_GROUPS} largest of ${ranked.length}; the rest hold ${ranked.slice(MAX_GROUPS).reduce((n, [, c]) => n + c, 0)} items.`,
             `PCA over ${dim}-dimension embeddings, capturing ` +
             `${Math.round((explained[0] + explained[1]) * 100)}% of the variance in these two axes. ` +
             `PCA preserves global spread, not local neighbourhoods, so this is NOT the UMAP semantic landscape ` +
@@ -302,6 +339,7 @@ export function registerSemanticTools(server: Server): void {
             `so cite items from search results rather than from this map. ` +
             `${eligible - kept.length} eligible items omitted by the display limit; ${missing} lack embeddings; ` +
             `${invalid} have invalid embeddings. Group counts describe the stable-hash sample, not the entire selection.`,
+          ) as string,
         },
         { points: plotted },
       );
@@ -373,7 +411,8 @@ export function registerSemanticTools(server: Server): void {
         id = resolved.item.id;
       }
       if (!id) return errorResult({ error: "id is required" });
-      const limit = Math.max(1, Math.min(50, args.limit ?? 12));
+      const cap = resolveLimit(args.limit, 12, 50);
+      const limit = cap.value;
 
       const titleCol = TITLE_COL[subset];
       const extra = ["newspaper", "pub_date", "country"].filter((c) => schema.has(c));
@@ -506,6 +545,7 @@ export function registerSemanticTools(server: Server): void {
         neighbours_source: neighboursSource,
         stored_count: fromStored.length,
         note:
+          (cap.capped ? `${limitSentence(cap)} ` : "") +
           `Cosine similarity over the stored embeddings; 1.0 is identical. ` +
           rankingNote(neighboursSource, fromStored.length, skipped, Boolean(relatedCol)) +
           (reprints

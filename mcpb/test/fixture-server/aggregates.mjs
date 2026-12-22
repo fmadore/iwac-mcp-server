@@ -125,7 +125,8 @@ export async function aggregateChecks({ call, fail }) {
       // The group counts the model is given must describe the cloud it replaced.
       const tally = {};
       for (const x of points) tally[x.group] = (tally[x.group] ?? 0) + 1;
-      if (JSON.stringify(p.groups) !== JSON.stringify(tally)) {
+      const sorted = (o) => JSON.stringify(Object.entries(o).sort());
+      if (sorted(p.groups) !== sorted(tally)) {
         return `groups ${JSON.stringify(p.groups)} does not match the plotted points ${JSON.stringify(tally)}`;
       }
       const [a, b] = p.explained_variance ?? [];

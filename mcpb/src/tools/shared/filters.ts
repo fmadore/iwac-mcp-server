@@ -1,4 +1,5 @@
 import { q, type Bindable } from "../../db.js";
+import { foldedEquals, foldSql, substringMatch } from "./fold.js";
 
 // -----------------------------------------------------------------------------
 // WHERE-clause helpers (all matching is accent- and case-insensitive)
@@ -19,6 +20,12 @@ export type KeywordMode = "literal" | "all_terms";
  * a WHERE clause of hundreds of LIKE scans. */
 export const MAX_KEYWORD_TERMS = 12;
 
+const PHRASE = /"([^"]*)"|“([^”]*)”|„([^“”]*)[“”]|«([^»]*)»/;
+const PHRASE_OR_WORD = new RegExp(`${PHRASE.source}|\\S+`, "g");
+
+/** Whether a keyword contains a "quoted phrase" (see keywordTerms). */
+export const hasQuotedPhrase = (keyword: string): boolean => PHRASE.test(keyword);
+
 /**
  * The substrings a keyword requires, all of which must occur in a record.
  *
@@ -29,6 +36,10 @@ export const MAX_KEYWORD_TERMS = 12;
  * `pèlerinage Mecque` found only that exact sequence; that is `literal` now.
  * `all_terms` splits on whitespace and ignores quotes, as it always has.
  * A one-word keyword means the same thing in every mode.
+ *
+ * “…”, „…“ and « … » delimit a phrase too: they are what French typography,
+ * word processors and models write. A quotation mark without its pair is
+ * dropped rather than searched for as a character of the word beside it.
  */
 export function keywordTerms(keyword: string | undefined, mode?: KeywordMode): string[] {
   const text = keyword?.trim() ?? "";
@@ -36,8 +47,9 @@ export function keywordTerms(keyword: string | undefined, mode?: KeywordMode): s
   if (mode === "literal") return [text];
   if (mode === "all_terms") return text.split(/\s+/);
   const terms: string[] = [];
-  for (const match of text.matchAll(/"([^"]*)"|(\S+)/g)) {
-    const term = (match[1] ?? match[2] ?? "").trim();
+  for (const match of text.matchAll(PHRASE_OR_WORD)) {
+    const phrase = match[1] ?? match[2] ?? match[3] ?? match[4];
+    const term = (phrase ?? match[0].replace(/^["“”„«»]+|["“”„«»]+$/g, "")).trim();
     if (term) terms.push(term);
   }
   return terms;
@@ -79,41 +91,11 @@ export function keywordFilter(
   keyword: string | undefined,
 ): void {
   if (!keyword) return;
-  const parts: string[] = [];
-  for (const col of cols) {
-    if (schema.has(col)) {
-      parts.push(foldedLike(q(col)));
-      params.push(`%${escapeLike(keyword)}%`);
-    }
-  }
-  if (parts.length) where.push(`(${parts.join(" OR ")})`);
-}
-
-/**
- * Escape LIKE metacharacters in a user-supplied substring so `%`, `_`, and `\`
- * match literally inside the `%...%` pattern. Without this, `keyword="100%"`
- * matches "100" followed by anything and a stray `_` matches any character —
- * silently distorted match counts, which matter when counts feed historical
- * claims. Pairs with the `ESCAPE '\'` clause in foldedLike.
- */
-export function escapeLike(s: string): string {
-  return s.replace(/[\\%_]/g, (c) => `\\${c}`);
-}
-
-/**
- * Accent/case-insensitive substring predicate. ILIKE alone is accent-SENSITIVE:
- * `pelerinage` matches 27 articles while `pèlerinage` matches 1,816, and the
- * dataset mixes conventions ("Benin" unaccented vs "Côte d'Ivoire" accented).
- * Folding both sides through strip_accents(lower()) removes that trap class.
- * Patterns bound to this predicate must go through escapeLike().
- */
-export function foldedLike(colExpr: string): string {
-  return `strip_accents(lower(${colExpr})) LIKE strip_accents(lower(?)) ESCAPE '\\'`;
-}
-
-/** Accent/case-insensitive equality predicate (whole-value match). */
-export function foldedEquals(colExpr: string): string {
-  return `strip_accents(lower(trim(${colExpr}))) = strip_accents(lower(trim(?)))`;
+  const present = cols.filter((col) => schema.has(col));
+  if (!present.length) return;
+  const match = substringMatch(keyword);
+  where.push(`(${present.map((col) => match.sql(q(col))).join(" OR ")})`);
+  for (let i = 0; i < present.length; i++) params.push(match.param);
 }
 
 /** Append an accent-insensitive whole-value `col = value` to a WHERE list, if the column exists. */
@@ -141,8 +123,9 @@ export function likeFilterIfExists(
 ): void {
   const value = rawValue?.trim();
   if (!value || !schema.has(column)) return;
-  where.push(foldedLike(q(column)));
-  params.push(`%${escapeLike(value)}%`);
+  const match = substringMatch(value);
+  where.push(match.sql(q(column)));
+  params.push(match.param);
 }
 
 /**
@@ -206,7 +189,7 @@ export function externalIdFilter(
 export function pipeValueEquals(colExpr: string): string {
   return (
     `list_contains(list_transform(str_split(coalesce(${colExpr}, ''), '|'), ` +
-    `lambda x: strip_accents(lower(trim(x)))), strip_accents(lower(trim(?))))`
+    `lambda x: ${foldSql("x")}), ${foldSql("?")})`
   );
 }
 

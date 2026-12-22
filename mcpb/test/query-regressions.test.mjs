@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import * as fs from "node:fs/promises";
-import * as os from "node:os";
-import * as path from "node:path";
-import { DuckDBInstance } from "@duckdb/node-api";
-import { withFixtureScope } from "./_fixture-client.mjs";
+import { withEditedSubset, withFixtureScope } from "./_fixture-client.mjs";
 
 const payload = (r) => r.structuredContent ?? JSON.parse(r.content[0].text);
 const call = async (client, name, args) => {
@@ -12,27 +8,6 @@ const call = async (client, name, args) => {
   assert.ok(!result.isError, JSON.stringify(result));
   return payload(result);
 };
-
-async function withEditedSubset(subset, transform, run) {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "iwac-query-regression-"));
-  const db = await DuckDBInstance.create(":memory:"), conn = await db.connect();
-  try {
-    await fs.cp(new URL("./fixtures/", import.meta.url), directory, { recursive: true });
-    const file = path.join(directory, subset, "train-00000-of-00001.parquet");
-    const escaped = file.replaceAll("\\", "/").replaceAll("'", "''");
-    await conn.run(`CREATE TABLE edited AS SELECT * FROM read_parquet('${escaped}')`);
-    await transform(conn);
-    await fs.rm(file);
-    await conn.run(`COPY edited TO '${escaped}' (FORMAT PARQUET)`);
-    await withFixtureScope(async (scope) => {
-      const { client } = await scope.connect({ name: "query-regressions", cacheDir: directory, stderr: "ignore" });
-      await run(client, conn);
-    });
-  } finally {
-    conn.closeSync(); db.closeSync();
-    await fs.rm(directory, { recursive: true, force: true });
-  }
-}
 
 test("concordance rejects blank all_terms and remains usable for the next request", async () => {
   await withFixtureScope(async (scope) => {

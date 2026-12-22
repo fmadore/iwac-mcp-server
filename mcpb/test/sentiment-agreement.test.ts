@@ -17,6 +17,19 @@ test("kappa uses each pair's marginals and keeps ordinal denominator explicit", 
   assert.equal(nonordinal.weighted_kappa, 0.6);
 });
 
+test("weighted kappa squares the distance between ordinal labels", () => {
+  // Two labels cannot tell a squared weight from a linear one; three can.
+  // 10 pairs, uniform on the diagonal but for one a/c: observed 4, and the
+  // expected disagreement from the marginals (4,3,3)x(3,3,4) is 137.
+  const counts = { a: { a: 3, c: 1 }, b: { b: 3 }, c: { c: 3 } };
+  const expected = 1 * (4 * 3 + 3 * 3 + 3 * 4 + 3 * 3) + 4 * (4 * 4 + 3 * 3);
+  assert.equal(agreementMetrics(counts, ["a", "b", "c"]).weighted_kappa, 1 - (10 * 4) / expected);
+  // Swapping the raters changes nothing; swapping the order of the scale does.
+  const swapped = { a: { a: 3 }, b: { b: 3 }, c: { a: 1, c: 3 } };
+  assert.equal(agreementMetrics(swapped, ["a", "b", "c"]).weighted_kappa, 1 - 40 / expected);
+  assert.notEqual(agreementMetrics(counts, ["a", "c", "b"]).weighted_kappa, 1 - 40 / expected);
+});
+
 test("empty or degenerate marginals do not produce misleading kappa or NaN", () => {
   for (const counts of [{}, { a: { a: 12 } }] as Record<string, Record<string, number>>[]) {
     const result = agreementMetrics(counts, ["a", "b"]);

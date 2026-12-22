@@ -43,15 +43,19 @@ const CALLS = [
   ["cooccurrence", "get_cooccurrence", { field: "subject", country: "Burkina Faso" }],
   ["places", "get_place_distribution", { subset: "articles" }],
   ["sentiment", "get_sentiment_distribution", { model: "all" }],
-  ["lexical", "get_lexical_metrics", { subset: "articles", country: "Togo" }],
+  ["lexical", "get_lexical_metrics", { country: "Togo" }],
   ["periodicals", "list_periodicals", {}],
   ["semanticMap", "get_semantic_map", { subset: "articles", country: "Benin" }],
 ];
 
 const manifest = [];
+let failed = 0;
 for (const [name, tool, args] of CALLS) {
   try {
     const res = await client.callTool({ name: tool, arguments: args });
+    // A refused argument comes back as a result, not an exception: written out
+    // as a payload it would be an empty chart nobody notices.
+    if (res.isError) throw new Error(res.content?.map((c) => c.text).join(" ") || "the tool returned an error");
     const payload = {
       content: res.content,
       structuredContent: res.structuredContent,
@@ -63,9 +67,14 @@ for (const [name, tool, args] of CALLS) {
     console.log(`  ${name.padEnd(14)} ${tool.padEnd(28)} view=${String(view).padEnd(14)} ${kb} kb`);
     manifest.push({ name, tool, args, view });
   } catch (err) {
+    failed++;
     console.error(`  ${name.padEnd(14)} FAILED: ${err.message}`);
   }
 }
 fs.writeFileSync(path.join(outDir, "manifest.json"), JSON.stringify(manifest, null, 2));
 await client.close();
 console.log(`\nwrote ${manifest.length} payloads to ${outDir}`);
+if (failed) {
+  console.error(`${failed} of ${CALLS.length} captures failed`);
+  process.exitCode = 1;
+}

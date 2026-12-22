@@ -245,7 +245,7 @@ export async function ensureView(subset: Subset): Promise<Set<string>> {
   if (pinned) return pinned.schema;
   let p = _schemas.get(subset);
   if (!p) {
-    const build = runSharedWork(() => buildView(subset));
+    const build = runSharedWork(() => buildView(subset), { untimed: true });
     build.catch(() => {
       if (_schemas.get(subset) === build) _schemas.delete(subset); // allow retry after a failed download
     });
@@ -315,7 +315,7 @@ function maybeRefresh(subset: Subset): void {
   const interval = config.refreshIntervalMs;
   if (!state || state.refresh || config.offline || interval <= 0) return;
   if (Date.now() - state.checkedAt < interval) return;
-  state.refresh = runSharedWork(() => refreshView(subset, state))
+  state.refresh = runSharedWork(() => refreshView(subset, state), { untimed: true })
     // A shutdown can reject the shared job before refreshView begins.
     .catch((err) => recordRefreshFailure(subset, state, err))
     .finally(() => {

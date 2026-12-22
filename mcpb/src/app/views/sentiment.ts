@@ -20,7 +20,7 @@ import type { ModelBlock, SentimentPayload } from "../../viewContract.js";
 // coverage: the members do not all score the same articles, so a ring's own
 // denominator is read from its `coverage` block rather than assumed to be the
 // corpus.
-import { csv, empty, panels, type ViewResult } from "../shell.js";
+import { activeFilters, csv, empty, panels, type ViewResult } from "../shell.js";
 import { donut, heatmapMatrix, horizontalBar, legend } from "../svg.js";
 import {
   CENTRALITY_ORDER,
@@ -29,7 +29,9 @@ import {
   fmtPct,
   ordinalColor,
   orderBy,
+  palette,
   POLARITY_ORDER,
+  sentence,
   SUBJECTIVITY_ORDER,
 } from "../theme.js";
 
@@ -90,7 +92,7 @@ function singleModel(p: SentimentPayload, block: ModelBlock, model: string): Vie
       { title: "Polarity", body: polarity },
       { title: "Centrality of Islam / Muslims", body: centrality },
       { title: "Subjectivity", body: subjectivity },
-    ]),
+    ], "small"),
     notes: [
       isConsensus && scored < matched
         ? `${fmtInt(matched - scored)} matching articles reached NO majority on polarity and are not in the ` +
@@ -110,8 +112,8 @@ function singleModel(p: SentimentPayload, block: ModelBlock, model: string): Vie
       // the field least able to survive that.
       subj?.caveat ? `Subjectivity — ${subj.caveat}` : null,
       subj?.mean_rank !== undefined
-        ? `Subjectivity is an ordinal label, ranked ${subj.rank_scale ?? "1-5"} only to average it: ` +
-          `mean rank ${subj.mean_rank}, median ${subj.median_rank}. That is a position on a five-point ` +
+        ? `Subjectivity labels are ordinal and are ranked only so they can be averaged ` +
+          `(${subj.rank_scale?.split(";")[0] ?? "1 to 5"}): mean rank ${subj.mean_rank}, median ${subj.median_rank}. That is a position on a five-point ` +
           `scale, NOT ${fmtPct(subj.mean_rank / 5)} subjective.`
         : null,
       isConsensus
@@ -128,9 +130,7 @@ function singleModel(p: SentimentPayload, block: ModelBlock, model: string): Vie
         run: (ctx) =>
           ctx.run("get_sentiment_distribution", {
             model: "all",
-            ...Object.fromEntries(
-              Object.entries(p.filters ?? {}).filter(([, v]) => v !== null && v !== undefined && v !== ""),
-            ),
+            ...activeFilters(p.filters),
           }),
       },
       {
@@ -210,11 +210,11 @@ function allModels(p: SentimentPayload): ViewResult {
     ? horizontalBar({
         items: [
           ...pairs.map(([key, n]) => ({ label: key.replace("~", " ↔ "), value: n })),
-          { label: `all ${models.length}`, value: agreement?.unanimous ?? 0 },
+          // Not one more pair, so not the pairs' colour.
+          { label: `all ${models.length}`, value: agreement?.unanimous ?? 0, color: palette()[1] },
         ],
         format: (v) => `${fmtInt(v)} (${fmtPct(scoredAll ? v / scoredAll : 0)})`,
-        gutter: 180,
-        width: 640,
+        gutter: 320,
         ariaLabel: "Polarity agreement between models",
       })
     : "";
@@ -236,7 +236,8 @@ function allModels(p: SentimentPayload): ViewResult {
         // flatten the ramp over exactly the disagreements this chart is for.
         values: rowLabels.map((r) => colLabels.map((c) => (r === c ? Number.NaN : (cm?.counts?.[r]?.[c] ?? 0)))),
         clickable: true,
-        gutter: 120,
+        cell: 46,
+        showValues: true,
         ariaLabel: `${cm?.rows} vs ${cm?.cols} ${field}`,
       })
     : "";
@@ -257,13 +258,13 @@ function allModels(p: SentimentPayload): ViewResult {
       `${fmtInt(agreement?.unanimous ?? 0)} (${agreement?.unanimous_percent ?? 0}%)`,
     chips: p.filters,
     body:
-      pairControls + panels(rings) +
+      pairControls + panels(rings, "small") +
       (consensusRing
-        ? panels([{ title: "Panel consensus — majority of the votes actually cast", body: consensusRing }])
+        ? panels([{ title: "Panel consensus — majority of the votes actually cast", body: consensusRing }], "small")
         : "") +
       panels([
         { title: "Polarity agreement", body: pairChart },
-        { title: `${field}: ${cm?.rows} (rows) vs ${cm?.cols} (cols)`, body: confusion },
+        { title: `${sentence(field)}: ${cm?.rows} (rows) vs ${cm?.cols} (cols)`, body: confusion },
       ]),
     notes: [
       ...pairNotes,
@@ -315,16 +316,12 @@ function allModels(p: SentimentPayload): ViewResult {
           ...selectionFrom(p.filters), model: "all", compare_models: [row, col], agreement_field: chosenField,
         });
       });
-      root.querySelectorAll<SVGElement>(".hit[data-key][data-key2]").forEach((el) => {
-        el.addEventListener("click", () => {
-          const row = el.getAttribute("data-key"),
-            col = el.getAttribute("data-key2");
-          if (!cm?.rows || !cm.cols || !row || !col) return;
-          let selection = narrowSelection(selectionFrom(p.filters), `${field}:${cm.rows}`, row);
-          selection = narrowSelection(selection, `${field}:${cm.cols}`, col);
-          void ctx.run("explore_corpus", { mode: "items", subset: "articles", selection });
-        });
-      });
+    },
+    onMark(row, col, ctx) {
+      if (!cm?.rows || !cm.cols || !row || !col) return;
+      let selection = narrowSelection(selectionFrom(p.filters), `${field}:${cm.rows}`, row);
+      selection = narrowSelection(selection, `${field}:${cm.cols}`, col);
+      void ctx.run("explore_corpus", { mode: "items", subset: "articles", selection });
     },
     actions: [
       {
@@ -333,9 +330,7 @@ function allModels(p: SentimentPayload): ViewResult {
         run: (ctx) =>
           ctx.run("get_sentiment_distribution", {
             model: models[0],
-            ...Object.fromEntries(
-              Object.entries(p.filters ?? {}).filter(([, v]) => v !== null && v !== undefined && v !== ""),
-            ),
+            ...activeFilters(p.filters),
           }),
       },
       {

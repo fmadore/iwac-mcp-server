@@ -149,6 +149,26 @@ export function ramp(t: number): string {
 }
 
 // -----------------------------------------------------------------------------
+// Size
+// -----------------------------------------------------------------------------
+
+/** Width figures are drawn at when nothing is known about the page, and for exports. */
+export const DEFAULT_WIDTH = 900;
+let available = DEFAULT_WIDTH;
+
+/** Adopt the page's inner width, in CSS pixels (0 or unknown: the default). */
+export function setChartWidth(px: number): void {
+  available = px > 0 ? px : DEFAULT_WIDTH;
+}
+
+/**
+ * Drawing width for a chart that can reflow. Charts with text are laid out FOR
+ * the page rather than scaled to it, so an 11-unit label is 11 px on a phone
+ * and in fullscreen alike.
+ */
+export const chartWidth = (max: number): number => Math.round(Math.max(280, Math.min(max, available)));
+
+// -----------------------------------------------------------------------------
 // Text
 // -----------------------------------------------------------------------------
 
@@ -196,6 +216,43 @@ export const fmtPct = (t: number): string => `${fmtNum(t * 100, 1)}%`;
 export function fmtShare(v: number): string {
   if (!Number.isFinite(v)) return "—";
   return `${fmtNum(v, Math.abs(v) < 1 ? 2 : 1)}%`;
+}
+
+/** First letter upper-cased: view titles start with a subset or field name. */
+export const sentence = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+let ruler: CanvasRenderingContext2D | null | undefined;
+
+/**
+ * Measure labels in the font the page really uses. The stack ends in the
+ * reader's system font, and those differ by a fifth in width: room estimated
+ * for one cut labels off in another. Call before drawing, as the font can
+ * change with the host's styles.
+ */
+export function measureText(): void {
+  ruler ??= document.createElement("canvas").getContext?.("2d") ?? null;
+  if (ruler) ruler.font = `11px ${getComputedStyle(document.body).fontFamily || "sans-serif"}`;
+}
+
+/**
+ * Width of a label in viewBox units, with a little to spare for the few drawn
+ * in semibold. Without a canvas (the unit tests) it is estimated by character
+ * class: counting characters alone would clip "Ouagadougou" and leave room to
+ * spare after "Lilli".
+ */
+export function textWidth(s: string, size = 11): number {
+  if (ruler) return (ruler.measureText(s).width * 1.05 * size) / 11;
+  let w = 0;
+  for (const c of s) w += /[iljtfrI.,'’:;|()\-·\s]/.test(c) ? 3.8 : /[mwMW@%—…↔]/.test(c) ? 9.6 : /\p{Lu}/u.test(c) ? 7.6 : 6.3;
+  return (w * size) / 11;
+}
+
+/** Truncate to a width rather than a character count. */
+export function fit(s: string, width: number, size = 11): string {
+  if (textWidth(s, size) <= width) return s;
+  let out = s;
+  while (out.length > 1 && textWidth(`${out}…`, size) > width) out = out.slice(0, -1);
+  return `${out.trimEnd()}…`;
 }
 
 /** Truncate for an axis label, keeping the ellipsis inside the budget. */

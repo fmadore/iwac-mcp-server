@@ -150,7 +150,7 @@ await withFixtureScope(async (scope) => {
 
     await view.locator("#act-ask-selection").click();
     await page.waitForFunction(() => window.host.messages.length === 1);
-    await view.locator("#act-ask-selection:enabled").waitFor();
+    await view.locator("#act-ask-selection:not([aria-disabled])").waitFor();
     const message = await page.evaluate(() => window.host.messages[0]);
     assert.equal(message.role, "user");
     assert.ok(JSON.stringify(message).includes("imam"), "explicit question must retain its selection");
@@ -160,7 +160,7 @@ await withFixtureScope(async (scope) => {
     const csv = view.locator("#act-csv");
     await csv.click();
     await page.waitForFunction(() => window.host.downloads.length === 1);
-    await view.locator("#act-csv:enabled").waitFor();
+    await view.locator("#act-csv:not([aria-disabled])").waitFor();
     assert.equal(await csv.isEnabled(), true);
     assert.equal(await csv.textContent(), "Download CSV");
     await csv.click();
@@ -169,7 +169,7 @@ await withFixtureScope(async (scope) => {
     await csv.click();
     await view.locator(".action-error").waitFor();
     assert.ok((await view.locator(".action-error").textContent()).length > 0, "resolved host refusal must be visible");
-    await view.locator("#act-csv:enabled").waitFor();
+    await view.locator("#act-csv:not([aria-disabled])").waitFor();
     await page.evaluate(() => { window.host.deny.downloadFile = false; });
 
     // Navigate, preserve focus, then go Back while another request is pending.
@@ -210,7 +210,7 @@ await withFixtureScope(async (scope) => {
     const visibleText = await figure.locator("text").allTextContents();
     assert.ok(visibleText.includes("Benin") && visibleText.includes("Togo"), "exported legend must be visible");
     assert.ok(visibleText.some((text) => text.includes("Selection: keyword: imam")));
-    assert.ok(visibleText.some((text) => text.includes("carry no usable date")));
+    assert.ok(visibleText.some((text) => text.includes("no usable date")));
     assert.notEqual(await figure.locator("text").first().evaluate((el) => getComputedStyle(el).fill), "none");
     await figure.close();
 
@@ -221,17 +221,17 @@ await withFixtureScope(async (scope) => {
     assert.ok(!readerContext.includes("FULL_SOURCE_TEXT_MUST_NOT_ENTER_CONTEXT"));
     await view.locator("#act-source").click();
     await page.waitForFunction(() => window.host.links.length === 1);
-    await view.locator("#act-source:enabled").waitFor();
+    await view.locator("#act-source:not([aria-disabled])").waitFor();
     assert.equal(await view.locator("#act-source").isEnabled(), true);
     await page.evaluate(() => { window.host.deny.openLinks = true; });
     await view.locator("#act-source").click();
     await view.locator(".action-error").waitFor();
-    await view.locator("#act-source:enabled").waitFor();
+    await view.locator("#act-source:not([aria-disabled])").waitFor();
     await page.evaluate(() => { window.host.deny.message = true; });
     await view.locator("#act-ask-selection").click();
     await page.waitForFunction(() => window.host.messages.length === 2);
     await view.locator(".action-error").waitFor();
-    await view.locator("#act-ask-selection:enabled").waitFor();
+    await view.locator("#act-ask-selection:not([aria-disabled])").waitFor();
     assert.ok((await view.locator(".action-error").textContent()).includes("Ask"));
 
     // View-local options synchronize, while failed requests retain prior context.
@@ -310,6 +310,166 @@ await withFixtureScope(async (scope) => {
     assert.equal(await page.evaluate(() => window.host.pending.length), 0);
     assert.equal(await view.locator("#root").getAttribute("aria-busy"), null);
     assert.deepEqual(pageErrors, []);
+    // Layout, focus and XML need an engine: the DOM shim has none of them.
+    {
+      const lp = await browser.newPage({ viewport: { width: 390, height: 900 } });
+      lp.on("pageerror", (error) => pageErrors.push(error.message));
+      await lp.goto(url);
+      await lp.waitForFunction(() => window.host?.ready);
+      const lv = lp.frameLocator("#app");
+      const show = async (payload) => {
+        await lp.evaluate((p) => window.host.payload(p), payload);
+        await lv.locator("h1").filter({ hasText: /./ }).waitFor();
+        await flushFramesIn(lv);
+      };
+      const active = () => lv.locator("body").evaluate(() => {
+        const el = document.activeElement;
+        return el?.id || el?.getAttribute("data-key") || el?.tagName;
+      });
+      const viewBoxWidth = () => lv.locator(".chart svg").first().evaluate((svg) => svg.viewBox.baseVal.width);
+      const failCall = async () => {
+        await lp.waitForFunction(() => window.host.pending.length > 0);
+        await lp.evaluate(() => window.host.answer(window.host.pending.shift().id, { error: "Source unavailable" }, true));
+        await lv.getByRole("alert").filter({ hasText: "Source unavailable" }).waitFor();
+      };
+      const FIELD = {
+        view: "field", subset: "articles", field: "subject", filters: {}, total_matches: 9,
+        values: [{ value: "Hadj\u00a0: retour <1990> & suite", count: 5 }, { value: "Ramadan", count: 3 }, { value: "Mosquée", count: 1 }],
+      };
+
+      // Nothing is cut off by its SVG and nothing is too small to read, at a
+      // phone's width and at a chat column's, in the usual font and in a much
+      // wider one: the stack ends in whatever font the reader's system has.
+      const MONTHS = { ...BASE, view: "lunar", distribution: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [String(i + 1).padStart(2, "0"), 400 + i])) };
+      const SENTIMENT = { view: "sentiment", model: "m", total_articles: 16617, polarity_distribution: { Neutre: 16617 } };
+      const STATS = { view: "collection", subsets: { articles: 16715, documents: 28 }, fulltext_coverage: { articles: { with_fulltext: 7546, total: 16715 } } };
+      for (const [font, width] of [["", 390], ["", 760], ["monospace", 390], ["monospace", 760]]) {
+        await lp.setViewportSize({ width, height: 900 });
+        await lv.locator("body").evaluate((body, family) => { body.style.fontFamily = family; }, font);
+        for (const payload of [BASE, FIELD, MONTHS, SENTIMENT, STATS]) {
+          await show(payload);
+          const bad = await lv.locator(".chart").evaluate((chart) =>
+            [...chart.querySelectorAll("svg")].flatMap((svg) => {
+              const box = svg.getBoundingClientRect();
+              return [...svg.querySelectorAll("text")].flatMap((t) => {
+                const r = t.getBoundingClientRect();
+                const px = parseFloat(getComputedStyle(t).fontSize) * (box.width / svg.viewBox.baseVal.width);
+                const cut = r.left < box.left - 1 || r.right > box.right + 1 || r.top < box.top - 1 || r.bottom > box.bottom + 1;
+                return cut || px < 8 ? [`"${t.textContent}" ${cut ? "is cut off" : `is ${px.toFixed(1)}px`}`] : [];
+              });
+            }));
+          assert.deepEqual(bad, [], `${payload.view} at ${width}px${font ? ` in ${font}` : ""}`);
+        }
+      }
+
+      await lv.locator("body").evaluate((body) => { body.style.fontFamily = ""; });
+
+      // On a phone a small matrix fits; a wide one scrolls under row labels that
+      // stay, and neither the scroll nor its clip ends up in an exported figure.
+      await lp.setViewportSize({ width: 390, height: 900 });
+      const names = Array.from({ length: 15 }, (_, i) => `Cohésion sociale ${i}`);
+      await show({ view: "cooccurrence", field: "subject", subset: "articles", filters: {}, total_matches: 9,
+        values: names.map((value) => ({ value, count: 9 })), matrix: names.map(() => names.map(() => 3)), top_pairs: [] });
+      assert.equal(await lv.locator(".plot").first().evaluate((box) => box.scrollWidth - box.clientWidth), 0, "a 15-wide matrix must fit a phone");
+      const years = Array.from({ length: 50 }, (_, i) => String(1970 + i));
+      await show({ view: "coverage", subset: "articles", filters: {}, total_matches: 100, source_field: "newspaper",
+        rows: ["La Nation", "Sidwaya"].flatMap((source) => years.map((year) => ({ source, year, total: 1, fulltext: 1 }))) });
+      const scrolled = await lv.locator(".plot").first().evaluate(async (box) => {
+        const label = box.querySelector(".stay text");
+        const left = () => Math.round(label.getBoundingClientRect().left);
+        const before = left();
+        box.scrollLeft = 200;
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const r = label.getBoundingClientRect();
+        const under = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        const past = document.elementFromPoint(r.right + 20, r.top + r.height / 2);
+        return { by: box.scrollLeft, moved: left() - before, under: under?.closest("[data-key]") !== null, past: past?.closest("[data-key]") !== null };
+      });
+      assert.equal(scrolled.by, 200);
+      assert.ok(Math.abs(scrolled.moved) <= 1, `row labels moved ${scrolled.moved}px`);
+      assert.equal(scrolled.under, false, "a cell showed through a row label");
+      assert.equal(scrolled.past, true, "the cells beside the labels must still answer");
+      await lv.locator("#act-svg").click();
+      await lp.waitForFunction(() => window.host.downloads.length === 1);
+      const figure = await lp.evaluate(() => window.host.downloads.shift().contents[0].resource.text);
+      assert.doesNotMatch(figure, /translateX|clip-path/);
+
+      // A comparison is two columns, and its yearly bars stay wide enough to see.
+      const COMPARE = {
+        view: "comparison", subset: "articles", overlap: 0, rows: [],
+        selections: [{ label: "A", filters: { country: "Benin" }, total: 5 }, { label: "B", filters: { country: "Togo" }, total: 7 }],
+        temporal: { omitted_years: 0, rows: ["A", "B"].flatMap((selection) => years.map((year) => ({ selection, year, count: 1, denominator: 4, share: 0.25 }))) },
+      };
+      for (const [width, charts] of [[390, 2], [760, 1]]) {
+        await lp.setViewportSize({ width, height: 900 });
+        await show(COMPARE);
+        await lv.locator("body").evaluate(async (_b, want) => {
+          for (let i = 0; i < 100 && document.querySelectorAll(".plot").length !== want; i++) await new Promise((r) => setTimeout(r, 20));
+        }, charts);
+        const drawn = await lv.locator("body").evaluate(() => ({
+          charts: document.querySelectorAll(".plot").length,
+          bar: Math.min(...[...document.querySelectorAll(".plot rect")].map((r) => r.getBoundingClientRect().width)),
+          table: (({ scrollWidth, clientWidth }) => scrollWidth - clientWidth)(document.querySelector(".scroll")),
+        }));
+        assert.equal(drawn.charts, charts, `comparison at ${width}px`);
+        assert.ok(drawn.bar >= 2.5, `bars ${drawn.bar}px wide at ${width}px`);
+        assert.equal(drawn.table, 0, "the summary table must not scroll sideways");
+      }
+
+      // Rotating a phone lays the chart out again and keeps the reader's place.
+      await lp.setViewportSize({ width: 390, height: 900 });
+      await show(BASE);
+      const narrow = await viewBoxWidth();
+      assert.ok(narrow < 390, `chart laid out ${narrow}px wide on a 390px page`);
+      await lv.locator("details summary").first().click();
+      await lp.setViewportSize({ width: 760, height: 900 });
+      await lv.locator("body").evaluate(async (_b, before) => {
+        for (let i = 0; i < 100 && document.querySelector(".chart svg").viewBox.baseVal.width === before; i++)
+          await new Promise((resolve) => setTimeout(resolve, 20));
+      }, narrow);
+      assert.ok((await viewBoxWidth()) > narrow, "a wider page kept the narrow layout");
+      assert.equal(await lv.locator("details").first().getAttribute("open"), "", "resizing closed the data table");
+
+      // One Tab stop per chart, arrows inside it, focus kept when a query fails.
+      await show(FIELD);
+      const marks = lv.locator(".chart [data-key]");
+      await marks.first().focus();
+      await lp.keyboard.press("ArrowDown");
+      assert.equal(await active(), "Ramadan");
+      await lp.keyboard.press("Tab");
+      assert.match(await active(), /^act-/, "Tab must leave the chart, not visit every bar");
+      await lp.keyboard.press("Shift+Tab");
+      assert.equal(await active(), "Ramadan", "Shift+Tab must return to the bar last visited");
+      await lp.keyboard.press("Enter");
+      await failCall();
+      assert.equal(await active(), "Ramadan", "a failed query dropped focus");
+
+      // A download leaves focus on its button, and the figure is the same XML
+      // whatever the page's width, non-breaking spaces and markup included.
+      await lp.setViewportSize({ width: 390, height: 900 });
+      await show(FIELD);
+      await lv.locator("#act-svg").focus();
+      await lp.keyboard.press("Enter");
+      await lp.waitForFunction(() => window.host.downloads.length === 1);
+      await lv.locator("#act-svg:not([aria-disabled])").waitFor();
+      assert.equal(await active(), "act-svg", "a download dropped focus");
+      const exported = await lp.evaluate(() => window.host.downloads[0].contents[0].resource.text);
+      const parsed = await lp.evaluate((text) => {
+        const doc = new DOMParser().parseFromString(text, "image/svg+xml");
+        return {
+          error: doc.querySelector("parsererror")?.textContent,
+          titles: [...doc.querySelectorAll("title")].map((t) => t.textContent),
+          chart: doc.querySelector("svg svg")?.getAttribute("width"),
+          buttons: doc.querySelectorAll("[tabindex],[role=button]").length,
+        };
+      }, exported);
+      assert.equal(parsed.error, undefined, "exported SVG is not well-formed");
+      assert.ok(parsed.titles.some((t) => t.includes("Hadj\u00a0: retour <1990> & suite")), JSON.stringify(parsed.titles));
+      assert.equal(parsed.buttons, 0);
+      assert.ok(Number(parsed.chart) > 600, `a phone exported a ${parsed.chart}px figure`);
+      assert.deepEqual(pageErrors, []);
+      await lp.close();
+    }
     const unsupported = await browser.newPage();
     await unsupported.addInitScript(() => { window.DecompressionStream = undefined; });
     await unsupported.goto(url);

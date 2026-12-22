@@ -1,5 +1,5 @@
 import { q, type Bindable } from "../../db.js";
-import { foldText } from "./text.js";
+import { foldKey } from "./fold.js";
 
 // -----------------------------------------------------------------------------
 // Hijri (Umm al-Qura) calendar
@@ -66,10 +66,10 @@ export function resolveHijriMonth(value: string | undefined): { n?: number; err?
       },
     };
   }
-  const folded = foldText(raw).trim();
+  const folded = foldKey(raw);
   const hit =
-    HIJRI_MONTHS.findIndex((m) => foldText(m).trim() === folded) + 1 ||
-    HIJRI_MONTHS_FR.findIndex((m) => foldText(m).trim() === folded) + 1 ||
+    HIJRI_MONTHS.findIndex((m) => foldKey(m) === folded) + 1 ||
+    HIJRI_MONTHS_FR.findIndex((m) => foldKey(m) === folded) + 1 ||
     HIJRI_MONTH_ALIASES[folded.replace(/['’]/g, "")] ||
     0;
   if (hit) return { n: hit };

@@ -8,11 +8,12 @@ import type { FieldPayload } from "../../viewContract.js";
 // over-time panel is what makes the bylines case work — the interesting fact
 // about `author` is not who tops the list but that the signed SHARE climbs as
 // the press professionalises, which a ranking alone cannot show.
-import { csv, empty, panels, type ViewResult } from "../shell.js";
+import { activeFilters, csv, empty, panels, type ViewResult } from "../shell.js";
 import { columns, horizontalBar } from "../svg.js";
-import { fmtInt, fmtPct } from "../theme.js";
+import { fmtInt, fmtPct, sentence } from "../theme.js";
+import { timeAxis } from "../timeAxis.js";
 
-/** How the field reads in a heading. */
+/** How a field reads in a heading; a column id never does. */
 const FIELD_TITLES: Record<string, string> = {
   subject: "Subjects",
   spatial: "Places named",
@@ -20,7 +21,9 @@ const FIELD_TITLES: Record<string, string> = {
   language: "Languages",
   newspaper: "Newspapers",
   country: "Countries",
+  lda_topic_id: "Topics",
 };
+export const fieldTitle = (field: string): string => FIELD_TITLES[field] ?? sentence(field.replaceAll("_", " "));
 
 export function fieldView(p: FieldPayload): ViewResult {
   const field = p.field ?? "subject";
@@ -30,7 +33,7 @@ export function fieldView(p: FieldPayload): ViewResult {
 
   if (!values.length) {
     return {
-      title: FIELD_TITLES[field] ?? field,
+      title: fieldTitle(field),
       chips: p.filters,
       body: empty(`No item in this selection carries a '${field}' value.`),
     };
@@ -39,14 +42,13 @@ export function fieldView(p: FieldPayload): ViewResult {
   const ranking = horizontalBar({
     items: values.map((v) => ({ label: v.value ?? "", value: v.count ?? 0 })),
     clickable: true,
-    gutter: 200,
     ariaLabel: `Items per ${field}`,
   });
 
   // Coverage over time: the SHARE with a value, not the count, because the
   // count just retraces the corpus's own volume curve.
   const coverage = p.coverage_by_year ?? {};
-  const years = Object.keys(coverage).sort();
+  const { buckets: years, note: spanNote } = timeAxis(Object.keys(coverage));
   const share = years.length
     ? columns({
         categories: years,
@@ -66,24 +68,25 @@ export function fieldView(p: FieldPayload): ViewResult {
     : "";
 
   return {
-    title: FIELD_TITLES[field] ?? field,
+    title: fieldTitle(field),
     subtitle:
       `${fmtInt(p.distinct_values ?? values.length)} distinct values · ` +
       `${fmtInt(filled)} of ${fmtInt(total)} items carry one (${fmtPct(total ? filled / total : 0)})`,
     chips: p.filters,
     body: share
       ? panels([
-          { title: `Top ${field}`, body: ranking },
+          { title: `Top ${fieldTitle(field).toLowerCase()}`, body: ranking },
           { title: "Share of items with a value, per year", body: share },
         ])
       : ranking,
     notes: [
       p.note,
       p.other_values
-        ? `Showing the top ${values.length}; ${fmtInt(p.other_values)} further values are not plotted.`
+        ? `Showing the top ${fmtInt(values.length)}; ${fmtInt(p.other_values)} further values are not plotted.`
         : null,
       share ? null : "Ask for over_time to see how the share of items carrying this field moves across the years.",
-      `Click a value to chart the coverage that carries it.`,
+      spanNote,
+      "Click a value to chart the coverage that carries it.",
     ],
     actions: [
       {
@@ -94,9 +97,7 @@ export function fieldView(p: FieldPayload): ViewResult {
             field,
             subset: p.subset,
             ...(share ? {} : { over_time: true }),
-            ...Object.fromEntries(
-              Object.entries(p.filters ?? {}).filter(([, v]) => v !== null && v !== undefined && v !== ""),
-            ),
+            ...activeFilters(p.filters),
           }),
       },
       {
@@ -110,16 +111,11 @@ export function fieldView(p: FieldPayload): ViewResult {
           ),
       },
     ],
-    wire(root, ctx) {
-      root.querySelectorAll<SVGElement>(".hit[data-key]").forEach((el) => {
-        el.addEventListener("click", () => {
-          const value = el.getAttribute("data-key");
-          if (!value || !p.field) return;
-          let selection = narrowSelection(selectionFrom(p.filters), p.field, value);
-          const second = el.getAttribute("data-key2");
-          if (second) selection = narrowSelection(selection, p.field, second);
-          void ctx.run("get_temporal_distribution", { subset: p.subset ?? "articles", ...selection });
-        });
+    onMark(value, _key2, ctx) {
+      if (!value || !p.field) return;
+      void ctx.run("get_temporal_distribution", {
+        subset: p.subset ?? "articles",
+        ...narrowSelection(selectionFrom(p.filters), p.field, value),
       });
     },
   };

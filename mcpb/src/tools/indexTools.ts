@@ -8,12 +8,12 @@ import {
   countryParam,
   equalsFilterIfExists,
   errorResult,
-  escapeLike,
   externalIdFilter,
   externalIdKey,
-  foldedLike,
   INDEX_TYPES,
   indexFreqOrder,
+  EMPTY_KEYWORD_ERROR,
+  keywordHasNoTerms,
   keywordTerms,
   MAX_KEYWORD_TERMS,
   pipeValueEquals,
@@ -21,6 +21,7 @@ import {
   resolveLimit,
   runListQuery,
   sameAsField,
+  substringMatch,
   textResult,
   toolMeta,
   validateEnum,
@@ -69,17 +70,18 @@ export function registerIndexTools(server: Server): void {
       const terms = keywordTerms(args.keyword);
       if (terms.length > MAX_KEYWORD_TERMS)
         return errorResult({ error: `A keyword matches at most ${MAX_KEYWORD_TERMS} terms; quote a phrase or narrow it` });
+      if (keywordHasNoTerms(args.keyword, terms)) return errorResult({ error: EMPTY_KEYWORD_ERROR });
       const namePredicates: string[] = [];
       const params: Bindable[] = [];
       // A blank keyword keeps matching every entry, as the bare substring did.
-      const titleTerms = terms.length ? terms : [""];
+      const titleTerms = (terms.length ? terms : [""]).map(substringMatch);
       if (schema.has("Titre")) {
-        namePredicates.push(`(${titleTerms.map(() => foldedLike(q("Titre"))).join(" AND ")})`);
-        for (const term of titleTerms) params.push(`%${escapeLike(term)}%`);
+        namePredicates.push(`(${titleTerms.map((term) => term.sql(q("Titre"))).join(" AND ")})`);
+        for (const term of titleTerms) params.push(term.param);
       }
       if (schema.has("Titre alternatif")) {
         namePredicates.push(pipeValueEquals(q("Titre alternatif")));
-        params.push(args.keyword.replaceAll('"', "").trim());
+        params.push(args.keyword.replace(/["“”„«»]/g, "").trim());
       }
       // An identifier is matched exactly against its own column and OR-ed in, so
       // it adds the one record it names without disturbing title matching.

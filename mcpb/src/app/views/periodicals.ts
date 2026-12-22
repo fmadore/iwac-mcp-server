@@ -1,4 +1,3 @@
-import { narrowSelection } from "../../selection.js";
 import type { PeriodicalsPayload } from "../../viewContract.js";
 // list_periodicals → a runs gantt of the Islamic periodical series.
 //
@@ -10,6 +9,7 @@ import type { PeriodicalsPayload } from "../../viewContract.js";
 import { csv, empty, type ViewResult } from "../shell.js";
 import { gantt } from "../svg.js";
 import { fmtInt } from "../theme.js";
+import { openOutlet, outletKey } from "./outlets.js";
 
 export function periodicalsView(p: PeriodicalsPayload): ViewResult {
   const all = p.periodicals ?? [];
@@ -26,7 +26,7 @@ export function periodicalsView(p: PeriodicalsPayload): ViewResult {
   const body = rows.length
     ? gantt({
         rows: rows.map((r) => ({
-          key: JSON.stringify([r.newspaper, r.country]),
+          key: outletKey(r),
           label: r.newspaper ?? "(untitled)",
           start: r.earliest_year as number,
           end: r.latest_year as number,
@@ -62,19 +62,7 @@ export function periodicalsView(p: PeriodicalsPayload): ViewResult {
           ),
       },
     ],
-    wire(root, ctx) {
-      const byKey = new Map(rows.map((r) => [JSON.stringify([r.newspaper, r.country]), r]));
-      root.querySelectorAll<SVGElement>(".hit[data-key]").forEach((el) => {
-        el.addEventListener("click", () => {
-          const row = byKey.get(el.getAttribute("data-key") ?? "");
-          if (!row?.newspaper) return;
-          let selection = narrowSelection({ country: p.country_filter }, "newspaper", row.newspaper);
-          for (const country of row.country?.split("|").filter(Boolean) ?? [])
-            selection = narrowSelection(selection, "country", country);
-          void ctx.run("get_temporal_distribution", { subset: "publications", ...selection });
-        });
-      });
-    },
+    onMark: openOutlet(rows, p.country_filter, "publications"),
   };
 }
 

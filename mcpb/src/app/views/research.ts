@@ -1,8 +1,10 @@
 import { narrowSelection, selectionFrom } from "../../selection.js";
 import type { AttentionPayload, ComparisonPayload, CoveragePayload, ReaderPayload, RecordsPayload, ResearchPayload } from "../../viewContract.js";
-import { csv, empty, panels, type ViewContext, type ViewResult } from "../shell.js";
-import { heatmapMatrix, columns } from "../svg.js";
-import { esc, fmtInt, fmtShare } from "../theme.js";
+import { csv, describeFilters, empty, panels, type ViewContext, type ViewResult } from "../shell.js";
+import { columns, heatmapMatrix, legend, pairedBars } from "../svg.js";
+import { chartWidth, clip, esc, fmtInt, fmtNum, fmtShare, palette } from "../theme.js";
+import { timeAxis } from "../timeAxis.js";
+import { fieldTitle } from "./field.js";
 
 type Row = Record<string, unknown>;
 const data = <R extends Row>(p: ResearchPayload<R>): R[] => p.rows ?? [];
@@ -16,10 +18,12 @@ const exportRows = (p: ResearchPayload, headers: string[]) => ({
   run: (ctx: ViewContext) =>
     ctx.download(`iwac-${p.view}.csv`, "text/csv", csv([headers, ...data(p).map((r) => headers.map((k) => Array.isArray(r[k]) ? JSON.stringify(r[k]) : r[k]))])),
 });
+/** A payload number as a reader wants it: grouped counts, short shares. */
+const cell = (v: unknown): unknown => (typeof v === "number" ? (Number.isInteger(v) ? fmtInt(v) : fmtNum(v, 4)) : v);
 const detailTable = (p: ResearchPayload, headers: string[]) =>
-  `<details><summary>Data table (${data(p).length} rows)</summary>${table(
+  `<details><summary>Data table (${fmtInt(data(p).length)} rows)</summary>${table(
     headers,
-    data(p).map((r) => headers.map((k) => r[k] ?? "—")),
+    data(p).map((r) => headers.map((k) => cell(r[k] ?? "—"))),
   )}</details>`;
 
 /**
@@ -29,7 +33,7 @@ const detailTable = (p: ResearchPayload, headers: string[]) =>
  * (`lang=""`) rather than mislabelled English for a screen reader.
  */
 const FRENCH_SUBSETS = new Set(["articles", "publications", "documents"]);
-const corpusLang = (subset: string | undefined): string => (subset && FRENCH_SUBSETS.has(subset) ? ' lang="fr"' : ' lang=""');
+const corpusLang = (subset: string | undefined): string => (subset && FRENCH_SUBSETS.has(subset) ? "fr" : "");
 
 export function recordsView(p: RecordsPayload): ViewResult {
   const rows = data(p),
@@ -38,10 +42,10 @@ export function recordsView(p: RecordsPayload): ViewResult {
     limit = Number(p.limit ?? 20);
   const filters = p.filters;
   const exported = p.export;
-  const lang = corpusLang(p.subset);
+  const lang = ` lang="${corpusLang(p.subset)}"`;
   return {
     title: aliases ? "Authority aliases" : p.mode === "concordance" ? "Keyword in context" : "Source items",
-    subtitle: `${fmtInt(Number(p.total_matches ?? 0))} matching · ${rows.length ? offset + 1 : 0}–${offset + rows.length}`,
+    subtitle: `${fmtInt(Number(p.total_matches ?? 0))} matching · ${fmtInt(rows.length ? offset + 1 : 0)}–${fmtInt(offset + rows.length)}`,
     chips: filters,
     body: rows.length
       ? rows
@@ -120,13 +124,15 @@ export function recordsView(p: RecordsPayload): ViewResult {
 
 export function readerView(p: ReaderPayload): ViewResult {
   const metadata = p.metadata ?? {};
+  const lang = corpusLang(`${p.id}`.split(":")[0]);
   return {
     title: String(p.title || p.id || "Source text"),
+    ...(p.title ? { titleLang: lang } : {}),
     chips: { id: p.id },
     body: `${table(
       ["Field", "Value"],
       Object.entries(metadata).filter(([, v]) => typeof v !== "object"),
-    )}<p class="citation"><label>Canonical source URL (select to copy)<input class="source-url" aria-label="Canonical source URL" readonly value="${esc(p.url)}" style="display:block;width:100%;font:inherit;color:inherit;background:transparent;border:1px solid var(--line);padding:6px"/></label></p>${p.text ? `<div class="source-text"${corpusLang(`${p.id}`.split(":")[0])}>${esc(p.text)}</div>` : "<div class=\"source-text\">No body text available.</div>"}`,
+    )}${p.url ? `<p class="citation"><label>Canonical source URL (select to copy)<input class="source-url" aria-label="Canonical source URL" readonly value="${esc(p.url)}" style="display:block;width:100%;font:inherit;color:inherit;background:transparent;border:1px solid var(--line);padding:6px"/></label></p>` : ""}${p.text ? `<div class="source-text" lang="${lang}">${esc(p.text)}</div>` : "<div class=\"source-text\">No body text available.</div>"}`,
     notes: [
       p.text_source === "description"
         ? "This is a catalogue description, not a transcription or full source text."
@@ -164,8 +170,13 @@ export function coverageView(p: CoveragePayload, options: Row): ViewResult {
   // `available` always ends in "total", so the last fallback never applies.
   const metric = available.find((m) => m === requested) ?? available[0] ?? "total";
   const nextMetric = available[(available.indexOf(metric) + 1) % available.length];
-  const sources = [...new Set(rows.map((r) => String(r.source)))].sort(),
-    years = [...new Set(rows.map((r) => String(r.year)))].sort();
+  // Unnamed sources and undated items go last: neither is a paper or a year.
+  const special = (s: string): number => Number(s.startsWith("("));
+  const sources = [...new Set(rows.map((r) => String(r.source)))].sort(
+    (a, b) => special(a) - special(b) || a.localeCompare(b, "fr"),
+  );
+  const span = timeAxis(rows.map((r) => String(r.year)));
+  const years = [...span.buckets, ...span.other];
   const lookup = new Map(rows.map((r) => [JSON.stringify([r.source, r.year]), r]));
   const body = rows.length
     ? heatmapMatrix({
@@ -182,7 +193,8 @@ export function coverageView(p: CoveragePayload, options: Row): ViewResult {
           }),
         ),
         format: (v) => (metric === "total" ? fmtInt(v) : `${v.toFixed(1)}%`),
-        clickable: true,
+        cell: years.length > 30 ? 17 : 26,
+        clickable: (source, year) => special(source) + special(year) === 0,
         ariaLabel: `${metric} coverage by source and year`,
       })
     : empty("No coverage cells for this selection.");
@@ -193,9 +205,10 @@ export function coverageView(p: CoveragePayload, options: Row): ViewResult {
     body: body + detailTable(p, ["source", "year", "total", "fulltext", "embedded", "scored"]),
     notes: [
       p.note,
+      span.note,
       available.length < metrics.length ? `Unavailable metrics: ${metrics.filter((m) => !available.includes(m)).join(", ")}. Missing measurements are not zero.` : undefined,
       Number(p.omitted_cells) > 0
-        ? `${p.omitted_cells} lower-count populated cells omitted; blank cells can therefore include omitted data.`
+        ? `${fmtInt(Number(p.omitted_cells))} lower-count populated cells omitted; blank cells can therefore include omitted data.`
         : undefined,
     ],
     actions: [
@@ -206,73 +219,101 @@ export function coverageView(p: CoveragePayload, options: Row): ViewResult {
       },
       exportRows(p, ["source", "year", "total", "fulltext", "embedded", "scored"]),
     ],
-    wire(root, ctx) {
-      root.querySelectorAll<HTMLElement>(".hit[data-key]").forEach((el) => {
-        el.addEventListener("click", () => {
-          const source = el.dataset.key,
-            year = el.dataset.key2;
-          if (!source || !year || year === "(undated)" || el.dataset.key === "(missing)") return;
-          let selection = narrowSelection(selectionFrom(p.filters), p.source_exact_field ?? p.source_field, source);
-          selection = {
-            ...selection,
-            date_from: selection.date_from && selection.date_from > year ? selection.date_from : year,
-            date_to: selection.date_to && selection.date_to < `${year}-12-31` ? selection.date_to : `${year}-12-31`,
-          };
-          void openItems(ctx, p, selection);
-        });
-      });
+    onMark(source, year, ctx) {
+      if (!source || !year) return;
+      let selection = narrowSelection(selectionFrom(p.filters), p.source_exact_field ?? p.source_field, source);
+      selection = {
+        ...selection,
+        date_from: selection.date_from && selection.date_from > year ? selection.date_from : year,
+        date_to: selection.date_to && selection.date_to < `${year}-12-31` ? selection.date_to : `${year}-12-31`,
+      };
+      void openItems(ctx, p, selection);
     },
   };
 }
 
+/** The two selections a comparison draws, always in this order and colour. */
+const SIDES = ["A", "B"];
+
 export function comparisonView(p: ComparisonPayload): ViewResult {
   const rows = data(p),
     selections = p.selections ?? [];
+  // What A and B ARE travels with every chart that colours by them.
+  const describe = (label: string): string =>
+    describeFilters(selections.find((s) => s.label === label)?.filters).join(" · ") || "no filters";
+  const key = legend(SIDES.map((s) => `${s} — ${clip(describe(s), 90)}`), palette());
   const plots = [...new Set(rows.map((r) => String(r.field)))].map((field) => {
     const part = rows.filter((r) => r.field === field),
       categories = [...new Set(part.map((r) => String(r.value)))];
     return {
-      title: `${field} — share (%)`,
-      body: columns({
-        categories,
-        series: ["A", "B"].map((label) => ({
-          label,
-          values: categories.map(
-            (c) => 100 * Number(part.find((r) => r.selection === label && r.value === c)?.share ?? 0),
-          ),
-        })),
-        mode: "grouped",
-        format: fmtShare,
-        ariaLabel: `Selection shares by ${field} (%)`,
-      }),
+      title: `${fieldTitle(field)} — share of each selection (%)`,
+      body:
+        pairedBars({
+          categories,
+          series: SIDES.map((label) => ({
+            label,
+            values: categories.map(
+              (c) => 100 * Number(part.find((r) => r.selection === label && r.value === c)?.share ?? 0),
+            ),
+          })),
+          format: fmtShare,
+          ariaLabel: `Selection shares by ${fieldTitle(field).toLowerCase()} (%)`,
+        }) + key,
     };
   });
   const temporal = p.temporal;
-  const years = [...new Set(temporal?.rows.map((r) => r.year) ?? [])];
-  const trend = temporal?.rows.length ? panels([{
-    title: "Selection share of the archived corpus per year (%)",
-    body: `${columns({
-      categories: years,
-      series: ["A", "B"].map((label) => ({ label, values: years.map((year) => 100 * (temporal.rows.find((r) => r.selection === label && r.year === year)?.share ?? 0)) })),
-      mode: "grouped", format: fmtShare, ariaLabel: "Two selections as a share of the archived corpus per year (%)",
-    })}<details><summary>Yearly counts and denominators</summary>${table(["Selection", "Year", "Count", "Archived corpus", "Share"], temporal.rows.map((r) => [r.selection, r.year, r.count, r.denominator, r.share]))}</details>`,
+  const span = timeAxis(temporal?.rows.map((r) => r.year) ?? []);
+  const share = new Map(temporal?.rows.map((r) => [JSON.stringify([r.selection, r.year]), r.share]));
+  const unplaced = temporal?.rows.filter((r) => span.other.includes(r.year)).reduce((a, r) => a + r.count, 0) ?? 0;
+  const hues = palette();
+  const series = SIDES.map((label, i) => ({
+    label,
+    color: hues[i],
+    values: span.buckets.map((year) => 100 * (share.get(JSON.stringify([label, year])) ?? 0)),
+  }));
+  const yearly = (list: typeof series, extra: { height?: number; peak?: number } = {}): string =>
+    columns({
+      ...extra, categories: span.buckets, series: list, mode: "grouped", format: fmtShare,
+      ariaLabel: `${list.length > 1 ? "Two selections" : `Selection ${list[0]?.label}`} as a share of the archived corpus per year (%)`,
+    });
+  // Two bars a year need about ten pixels; on a phone each side gets a chart of
+  // its own instead, on one scale.
+  const split = chartWidth(1100) / span.buckets.length < 10;
+  const peak = Math.max(0, ...series.flatMap((s) => s.values));
+  const drawn = split
+    ? series.map((s) => `<h2>${esc(s.label)} — ${esc(clip(describe(s.label), 90))}</h2>${yearly([s], { height: 180, peak })}`).join("")
+    : yearly(series) + key;
+  const trend = temporal && span.buckets.length ? panels([{
+    title: `Share of the archived corpus per year (%)${split ? ", on one scale" : ""}`,
+    body: `${drawn}<details><summary>Yearly counts and denominators</summary>${table(["Selection", "Year", "Count", "Archived corpus", "Share"], temporal.rows.map((r) => [r.selection, r.year, r.count, r.denominator, r.share].map(cell)))}</details>`,
   }]) : "";
   return {
     title: "Compare two selections",
     subtitle: `${fmtInt(Number(p.overlap))} items belong to both selections`,
     body:
       table(
-        ["Selection", "Items", "Body text", "Embedded", "Scored"],
-        selections.map((s) => [s.label, s.total, s.fulltext, s.embedded, s.scored]),
+        // A column per selection: two columns fit a phone, six do not, and the
+        // figures to compare stand side by side.
+        ["Selection", ...selections.map((s) => String(s.label))],
+        [
+          ["Filters", ...selections.map((s) => describe(String(s.label)))],
+          ...([["Items", "total"], ["Body text", "fulltext"], ["Embedded", "embedded"], ["Scored", "scored"]] as const).map(
+            ([name, k]) => [name, ...selections.map((s) => cell(s[k] ?? "—"))],
+          ),
+        ],
       ) +
       panels(plots) + trend +
       detailTable(p, ["selection", "field", "value", "count", "share"]),
     notes: [
       p.note,
       temporal?.note,
-      temporal && temporal.omitted_years > 0 ? `${temporal.omitted_years} corpus year buckets omitted from the timeline.` : undefined,
+      span.note,
+      span.other.length > 0
+        ? `Not on the timeline, because they are not a single year: ${span.other.join(", ")} (${fmtInt(unplaced)} selected items). The yearly table has them.`
+        : undefined,
+      temporal && temporal.omitted_years > 0 ? `${fmtInt(temporal.omitted_years)} corpus year buckets omitted from the timeline.` : undefined,
       Number(p.omitted_cells) > 0
-        ? `${p.omitted_cells} category cells omitted. Shares still use each full base.`
+        ? `${fmtInt(Number(p.omitted_cells))} category cells omitted. Shares still use each full base.`
         : undefined,
     ],
     actions: [
@@ -286,11 +327,19 @@ export function comparisonView(p: ComparisonPayload): ViewResult {
   };
 }
 
+/** Places drawn as columns; past this a label column is a wall of slanted text. */
+const MAX_DESTINATIONS = 24;
+
 export function attentionView(p: AttentionPayload, options: Row): ViewResult {
   const rows = data(p),
-    origins = [...new Set(rows.map((r) => String(r.origin)))].sort(),
-    destinations = [...new Set(rows.map((r) => String(r.destination)))].sort(),
+    origins = [...new Set(rows.map((r) => String(r.origin)))].sort((a, b) => a.localeCompare(b, "fr")),
     percent = Boolean(options.percent);
+  const mentions = new Map<string, number>();
+  for (const r of rows) mentions.set(String(r.destination), (mentions.get(String(r.destination)) ?? 0) + Number(r.count));
+  const destinations = [...mentions]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "fr"))
+    .slice(0, MAX_DESTINATIONS)
+    .map(([d]) => d);
   const lookup = new Map(rows.map((r) => [JSON.stringify([r.origin, r.destination]), r]));
   return {
     title: "Where publications direct attention",
@@ -310,7 +359,13 @@ export function attentionView(p: AttentionPayload, options: Row): ViewResult {
           ariaLabel: "Publication countries and mentioned places",
         }) + detailTable(p, ["origin", "destination", "count", "denominator"])
       : empty("No tagged origin–place pairs."),
-    notes: [p.note, Number(p.omitted_cells) > 0 ? `${p.omitted_cells} smaller pairs omitted.` : undefined],
+    notes: [
+      p.note,
+      mentions.size > destinations.length
+        ? `Columns are the ${destinations.length} most-mentioned of ${fmtInt(mentions.size)} places, most mentioned first. The data table and the CSV have the others.`
+        : undefined,
+      Number(p.omitted_cells) > 0 ? `${fmtInt(Number(p.omitted_cells))} smaller pairs omitted.` : undefined,
+    ],
     actions: [
       {
         id: "percent",
@@ -319,17 +374,11 @@ export function attentionView(p: AttentionPayload, options: Row): ViewResult {
       },
       exportRows(p, ["origin", "destination", "count", "denominator"]),
     ],
-    wire(root, ctx) {
-      root.querySelectorAll<HTMLElement>(".hit[data-key]").forEach((el) => {
-        el.addEventListener("click", () => {
-          const origin = el.dataset.key,
-            destination = el.dataset.key2;
-          if (!origin || !destination) return;
-          let s = narrowSelection(selectionFrom(p.filters), "country", origin);
-          s = narrowSelection(s, "spatial", destination);
-          void openItems(ctx, p, s);
-        });
-      });
+    onMark(origin, destination, ctx) {
+      if (!origin || !destination) return;
+      let s = narrowSelection(selectionFrom(p.filters), "country", origin);
+      s = narrowSelection(s, "spatial", destination);
+      void openItems(ctx, p, s);
     },
   };
 }

@@ -32,7 +32,6 @@ export function countriesView(p: CountriesPayload): ViewResult {
         .join(", "),
     })),
     clickable: true,
-    gutter: 130,
     height: rows.length * 26 + 16,
     rowHeight: 26,
     ariaLabel: "Articles per country",
@@ -118,13 +117,8 @@ export function countriesView(p: CountriesPayload): ViewResult {
           ),
       },
     ],
-    wire(root, ctx) {
-      root.querySelectorAll<SVGElement>(".hit[data-key]").forEach((el) => {
-        el.addEventListener("click", () => {
-          const country = el.getAttribute("data-key");
-          if (country && country !== "(none)") void ctx.run("get_temporal_distribution", { country });
-        });
-      });
+    onMark(country, _key2, ctx) {
+      if (country && country !== "(none)") void ctx.run("get_temporal_distribution", { country });
     },
   };
 }

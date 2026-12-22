@@ -20,10 +20,9 @@ import {
   capText,
   colsFor,
   continueMessage,
+  type ErrorCode,
   errorResult,
-  escapeLike,
   FAST_TEXT_COLS,
-  foldedLike,
   HAS_HEAVY_TEXT,
   isIwacItemUrl,
   keywordTerms,
@@ -35,6 +34,7 @@ import {
   resolveIdentifier,
   resolveLimit,
   structuredResult,
+  substringMatch,
   TEXT_COLS,
   TITLE_COL,
   toolMeta,
@@ -90,8 +90,9 @@ export function tokenizedWhere(
   const tokens = tokenize(queryStr);
   if (!tokens.length) return false;
   for (const token of tokens) {
-    where.push(`(${present.map((c) => foldedLike(q(c))).join(" OR ")})`);
-    for (let i = 0; i < present.length; i++) params.push(`%${escapeLike(token)}%`);
+    const match = substringMatch(token);
+    where.push(`(${present.map((c) => match.sql(q(c))).join(" OR ")})`);
+    for (let i = 0; i < present.length; i++) params.push(match.param);
   }
   return true;
 }
@@ -158,7 +159,8 @@ function citable(subset: Subset, localId: string, title: unknown, url: unknown):
  * subset and `o:id`. A bare number or numeric URL names no subset, so every
  * subset is looked in.
  */
-async function resolveRef(raw: string): Promise<{ ok: true; subset: Subset; id: string } | { ok: false; body: Record<string, unknown> }> {
+type RefFailure = { ok: false; body: Record<string, unknown>; code?: ErrorCode };
+async function resolveRef(raw: string): Promise<{ ok: true; subset: Subset; id: string } | RefFailure> {
   const ref = parseItemRef(raw);
   if (!ref) {
     return {
@@ -180,7 +182,7 @@ async function resolveRef(raw: string): Promise<{ ok: true; subset: Subset; id: 
   }
   if (ref.subset) return { ok: true, subset: ref.subset, id: ref.id };
   const r = await resolveBareId(ref.id);
-  return r.ok ? { ok: true, ...r.item } : { ok: false, body: { error: r.error, ...(r.candidates ? { candidates: r.candidates } : {}) } };
+  return r.ok ? { ok: true, ...r.item } : { ok: false, code: r.code, body: { error: r.error, ...(r.candidates ? { candidates: r.candidates } : {}) } };
 }
 
 /**
@@ -191,7 +193,7 @@ async function resolveRef(raw: string): Promise<{ ok: true; subset: Subset; id: 
  */
 async function directReference(
   queryStr: string,
-): Promise<{ ok: true; hit: Hit } | { ok: false; body: Record<string, unknown> } | null> {
+): Promise<{ ok: true; hit: Hit } | RefFailure | null> {
   const ref = parseItemRef(queryStr);
   if (!ref) return null;
   const isRef =
@@ -379,7 +381,7 @@ export function registerSearchTools(server: Server): void {
       // than substring-matching a URL against titles, which finds nothing.
       const direct = await directReference(queryStr);
       if (direct) {
-        if (!direct.ok) return errorResult(direct.body);
+        if (!direct.ok) return errorResult(direct.body, direct.code);
         return structuredResult({
           results: [direct.hit],
           count: 1,
@@ -394,6 +396,7 @@ export function registerSearchTools(server: Server): void {
       // confusion validateEnum exists to prevent — so refuse it as a
       // self-correctable tool error instead.
       const tokens = tokenize(queryStr);
+      const ignored = keywordTerms(queryStr).filter((term) => term.length < MIN_TOKEN_CHARS);
       if (tokens.length > MAX_KEYWORD_TERMS) {
         return errorResult({
           error: `Query '${queryStr.slice(0, 80)}' matches at most ${MAX_KEYWORD_TERMS} terms; quote a phrase or narrow it`,
@@ -494,7 +497,9 @@ export function registerSearchTools(server: Server): void {
         results,
         count: results.length,
         limit: cap.value,
-        ranking: RANKING_NOTE,
+        ranking: ignored.length
+          ? `Not matched, being single characters: ${ignored.join(", ")}. ${RANKING_NOTE}`
+          : RANKING_NOTE,
         deep_scan: deepScan,
         search_coverage: coverage,
         ...(missing.length
@@ -531,7 +536,7 @@ export function registerSearchTools(server: Server): void {
     },
     async ({ id: rawId }) => {
       const resolved = await resolveRef(rawId);
-      if (!resolved.ok) return errorResult(resolved.body);
+      if (!resolved.ok) return errorResult(resolved.body, resolved.code);
       const { subset, id: localId } = resolved;
 
       const schema = await ensureView(subset);

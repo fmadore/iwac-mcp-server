@@ -8,7 +8,7 @@ import { describe, it } from "node:test";
 import { config, datasetCacheDir, PRIVATE_DATASET_REPO } from "../src/config.js";
 import { withRequest } from "../src/request.js";
 import { allowDirectoriesForTests, ensureView, pendingRefresh, query, viewGeneration, viewName } from "../src/db.js";
-import { downloadName, ensureSubset, isDatasetAccessError } from "../src/hf.js";
+import { downloadName, ensureSubset, isDatasetAccessError, transferLimits } from "../src/hf.js";
 import { CACHE_MANIFEST_FILE, parseCacheManifest, remoteIdentity } from "../src/hfCache.js";
 import { at } from "./_must.js";
 
@@ -263,6 +263,134 @@ describe("download verification", () => {
       console.error = originalError;
       await fs.rm(cacheDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("interrupted downloads", () => {
+  const LISTED = "0123456789abcdef";
+  /** A body that sends `text`, then ends, breaks, or says nothing more. */
+  const body = (text: string, then: "end" | "break" | "silence") =>
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        if (text) controller.enqueue(new TextEncoder().encode(text));
+        if (then === "end") controller.close();
+        // Later, so the bytes already sent are read first.
+        if (then === "break") setTimeout(() => controller.error(new Error("connection reset")), 20);
+      },
+    });
+
+  async function scenario(
+    respond: (range: string | null, n: number) => Response,
+    run: (dir: string, requests: (string | null)[]) => Promise<void>,
+  ): Promise<void> {
+    const cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), "iwac-resume-"));
+    const original = { ...config };
+    const limits = { ...transferLimits };
+    const originalFetch = globalThis.fetch;
+    const originalError = console.error;
+    const requests: (string | null)[] = [];
+    try {
+      Object.assign(config, { cacheDir, datasetRepo: "example/iwac", datasetRevision: "main", offline: false, privateDataset: false });
+      Object.assign(transferLimits, { stallMs: 150, retryDelayMs: 1 });
+      console.error = () => {};
+      globalThis.fetch = (async (input, init) => {
+        if (String(input).includes("/api/datasets/")) {
+          return Response.json([
+            { type: "file", path: "documents/train.parquet", size: LISTED.length, lfs: { oid: sha256(LISTED) } },
+          ]);
+        }
+        const range = new Headers(init?.headers).get("range");
+        requests.push(range);
+        return respond(range, requests.length);
+      }) as typeof fetch;
+      await run(path.join(cacheDir, "documents"), requests);
+    } finally {
+      Object.assign(config, original);
+      Object.assign(transferLimits, limits);
+      globalThis.fetch = originalFetch;
+      console.error = originalError;
+      await fs.rm(cacheDir, { recursive: true, force: true });
+    }
+  }
+  const partial = (from: number, then: "end" | "break" | "silence", to = LISTED.length) =>
+    new Response(body(LISTED.slice(from, to), then), {
+      status: 206,
+      headers: { "content-range": `bytes ${from}-${LISTED.length - 1}/${LISTED.length}` },
+    });
+
+  it("resumes at the first missing byte after a break and after a silence", async () => {
+    await scenario(
+      (range, n) => {
+        if (n === 1) return new Response(body(LISTED.slice(0, 6), "break"));
+        if (n === 2) return partial(6, "silence", 10);
+        return partial(Number(range?.match(/\d+/)?.[0]), "end");
+      },
+      async (_dir, requests) => {
+        const { files } = await ensureSubset("documents");
+        assert.equal(await fs.readFile(at(files, 0), "utf8"), LISTED);
+        assert.deepEqual(requests, [null, "bytes=6-", "bytes=10-"]);
+      },
+    );
+  });
+
+  it("starts the file over when the range is ignored", async () => {
+    await scenario(
+      (_range, n) => new Response(body(n === 1 ? LISTED.slice(0, 6) : LISTED, n === 1 ? "break" : "end")),
+      async () => {
+        const { files } = await ensureSubset("documents");
+        assert.equal(await fs.readFile(at(files, 0), "utf8"), LISTED);
+      },
+    );
+  });
+
+  it("starts the file over when a partial answer begins elsewhere", async () => {
+    await scenario(
+      (_range, n) => (n === 1 ? new Response(body(LISTED.slice(0, 6), "break")) : partial(0, "end")),
+      async (_dir, requests) => {
+        const { files } = await ensureSubset("documents");
+        assert.equal(await fs.readFile(at(files, 0), "utf8"), LISTED);
+        assert.deepEqual(requests, [null, "bytes=6-"]);
+      },
+    );
+  });
+
+  it("gives up when nothing more arrives, and leaves no partial file", async () => {
+    await scenario(
+      (range) => (range ? partial(6, "break", 6) : new Response(body(LISTED.slice(0, 6), "break"))),
+      async (dir, requests) => {
+        await assert.rejects(ensureSubset("documents"), /connection reset/);
+        assert.equal(requests.length, 1 + transferLimits.fruitlessFailures);
+        assert.deepEqual(await fs.readdir(dir), []);
+      },
+    );
+  });
+
+  it("serves the complete cached copy when a newer revision cannot be downloaded", async () => {
+    const failures: [string, () => Response][] = [
+      ["refused", () => new Response(null, { status: 503 })],
+      ["corrupt", () => new Response(LISTED.toUpperCase())],
+      ["silent", () => new Response(body("", "silence"))],
+    ];
+    for (const [name, respond] of failures) {
+      await scenario(respond, async (dir) => {
+        await fs.mkdir(dir, { recursive: true });
+        await fs.writeFile(path.join(dir, "train.parquet"), "earlier revision");
+        const { files, downloaded, provenance } = await ensureSubset("documents");
+        assert.deepEqual(files, [path.join(dir, "train.parquet")], name);
+        assert.equal(downloaded, false);
+        assert.equal(provenance.freshness, "cached; refresh failed");
+        assert.deepEqual(await fs.readdir(dir), ["train.parquet"], "no partial file, manifest or lock");
+      });
+    }
+  });
+
+  it("still reports a refused private dataset instead of serving the cache", async () => {
+    await scenario(() => new Response(null, { status: 403 }), async (dir) => {
+      Object.assign(config, { privateDataset: true, hfToken: "test-token" });
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, "train.parquet"), "earlier revision");
+      await assert.rejects(ensureSubset("documents"), (err: unknown) => isDatasetAccessError(err));
+    });
   });
 });
 

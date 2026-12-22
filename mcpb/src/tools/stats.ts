@@ -3,6 +3,7 @@ import { bodyColumn } from "./shared/research.js";
 import { dateInterval } from "./shared/filters.js";
 import type { ChartPayload, Coverage } from "../viewContract.js";
 import { chartResult } from "./shared/chartResults.js";
+import { viewResult } from "./shared/results.js";
 import { z } from "zod";
 import { ensureView, q, query, queryOne, queryScalarSingle, viewName, type Bindable } from "../db.js";
 import { config, ALL_SUBSETS, type Subset } from "../config.js";
@@ -12,6 +13,7 @@ import {
   COUNTRIES,
   countryParam,
   DEFAULT_SENTIMENT_MODEL,
+  emptySelectionNote,
   errorResult,
   HIJRI_MONTHS,
   hijriPart,
@@ -97,6 +99,59 @@ const TEMPORAL_OUTPUT = z.object({
   distribution_by_group: z.record(z.string(), z.record(z.string(), z.number())).optional(),
   note: z.string().optional(),
 });
+
+const OTHER_GROUPS = "(other groups)";
+
+/**
+ * Characters of month-by-group series one answer may hold. They are nearly all
+ * digits and tokenize densely (~1.75 characters a token, against ~3 for prose),
+ * so PAGE_CHAR_BUDGET would let them past the 20,000-token response gate:
+ * every newspaper by month ran to 31,641 tokens, and twice that normalized.
+ */
+const SERIES_CHAR_BUDGET = 28_000;
+
+type Series = Record<string, Record<string, number>>;
+
+/**
+ * The model's copy of a grouped distribution too long for one answer: the
+ * largest groups whole, the rest summed into one series so the counts still
+ * total. Undefined when everything fits. The chart gets the full copy.
+ */
+export function foldSmallGroups(
+  counts: Series,
+  denominators: Series | undefined,
+  budget = SERIES_CHAR_BUDGET,
+): { counts: Series; denominators?: Series; kept: number; others: number } | undefined {
+  const size = (...series: (Series | undefined)[]) => series.reduce((n, s) => n + (s ? JSON.stringify(s).length : 0), 0);
+  const total = (name: string) => Object.values(counts[name] ?? {}).reduce((a, b) => a + b, 0);
+  const names = [...new Set([...Object.keys(counts), ...Object.keys(denominators ?? {})])]
+    .map((name) => ({ name, n: total(name) }))
+    .sort((a, b) => b.n - a.n || (a.name < b.name ? -1 : 1))
+    .map(({ name }) => name);
+  if (names.length < 2 || size(counts, denominators) <= budget) return undefined;
+  const fold = (source: Series, kept: number): Series => {
+    const out: Series = {};
+    for (const [i, name] of names.entries()) {
+      const series = source[name];
+      if (!series) continue;
+      if (i < kept) {
+        out[name] = series;
+        continue;
+      }
+      out[OTHER_GROUPS] ??= {};
+      const rest = out[OTHER_GROUPS];
+      for (const [bucket, n] of Object.entries(series)) rest[bucket] = (rest[bucket] ?? 0) + n;
+    }
+    const rest = out[OTHER_GROUPS];
+    if (rest) out[OTHER_GROUPS] = Object.fromEntries(Object.entries(rest).sort(([a], [b]) => (a < b ? -1 : 1)));
+    return out;
+  };
+  for (let kept = names.length - 1; kept > 0; kept--) {
+    const result = { counts: fold(counts, kept), ...(denominators ? { denominators: fold(denominators, kept) } : {}) };
+    if (kept === 1 || size(result.counts, result.denominators) <= budget) return { ...result, kept, others: names.length - kept };
+  }
+  return undefined;
+}
 
 export function registerStatsTools(server: Server): void {
   // === get_collection_stats ===============================================
@@ -542,6 +597,8 @@ export function registerStatsTools(server: Server): void {
         ...(groupBy ? { distribution_by_group: grouped } : { distribution: flat }),
       };
       const notes: string[] = [];
+      const emptyNote = await emptySelectionNote(subset, schema, payload.total_matches, args);
+      if (emptyNote) notes.push(emptyNote);
       if (args.normalize_by) {
         const baselineExact = Object.fromEntries(
           Object.entries(args.exact ?? {}).filter(([k]) => k === "country" || k === "country_raw" || k === "newspaper"),
@@ -598,8 +655,24 @@ export function registerStatsTools(server: Server): void {
             "It deliberately mixes Gregorian seasons — do not read it as seasonality.",
         );
       }
+      let chartNote = "";
+      const folded = groupBy ? foldSmallGroups(grouped, payload.denominators) : undefined;
+      if (folded) {
+        // The chart is sent every group, so the sentence below would be untrue
+        // there. Never empty: an empty string is dropped from the payload.
+        chartNote = notes.join(" ") || "Every group is in the table and the CSV.";
+        notes.unshift(
+          `To fit one answer, only the ${folded.kept === 1 ? "largest group is" : `${folded.kept} largest groups are`} listed and the other ${folded.others} are summed as ` +
+            `"${OTHER_GROUPS}" (the chart's table and CSV have them all). Filter by ${groupBy}, or use granularity=year, for the rest.`,
+        );
+      }
       if (notes.length) payload.note = notes.join(" ");
-      return chartResult(payload);
+      if (!folded) return chartResult(payload);
+      const { distribution_by_group, denominators } = payload;
+      return viewResult(
+        { ...payload, distribution_by_group: folded.counts, ...(folded.denominators ? { denominators: folded.denominators } : {}) },
+        { distribution_by_group, note: chartNote, ...(denominators ? { denominators } : {}) },
+      );
     },
   );
 }

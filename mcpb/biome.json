@@ -11,6 +11,9 @@
     "enabled": true,
     "rules": {
       "preset": "recommended",
+      "correctness": {
+        "noUndeclaredVariables": "error"
+      },
       "style": {
         "noParameterAssign": "off"
       },
