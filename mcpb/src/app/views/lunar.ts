@@ -81,7 +81,7 @@ function evenSplit(values: number[]) {
 export function lunarView(p: LunarPayload): ViewResult {
   const numerators = p.distribution_by_group ?? { all: p.distribution ?? {} };
   // Panels come from the union of numerator AND denominator groups, as in the
-  // annual view: a country with archived scope but no match is "0 of N", and
+  // annual view: a country with items in scope but no match is "0 of N", and
   // dropping its panel would read as "no data".
   const groups: Record<string, Record<string, number>> = { ...numerators };
   for (const group of Object.keys(p.denominators ?? {})) groups[group] ??= {};
@@ -112,7 +112,7 @@ export function lunarView(p: LunarPayload): ViewResult {
   const body = plotted || hasScope
     ? panels(
         Object.entries(groups).map(([group, counts]) => ({
-          title: group === "all" ? (p.normalize_by ? "Share of archived scope (%)" : "All selected items") : group,
+          title: group === "all" ? (p.normalize_by ? "Share of collection items (%)" : "All selected items") : group,
           body: bar({
             categories: months.map((m) => m.name),
             axisLabels: months.map((m) => AXIS_SHORT[m.name] ?? m.name),
@@ -155,7 +155,7 @@ export function lunarView(p: LunarPayload): ViewResult {
     body,
     notes: [
       p.normalize_by
-        ? "Shares use the archived-scope denominator for each group and lunar month. Missing denominators are unavailable, not zero."
+        ? "Shares are of all collection items in scope for each group and lunar month. Missing denominators are unavailable, not zero."
         : lead,
       imprecise,
       p.note,

@@ -469,9 +469,9 @@ export interface SubsetFiles {
  */
 export async function ensureSubset(subset: Subset): Promise<SubsetFiles> {
   const directory = path.join(config.cacheDir, subset);
-  await fs.mkdir(directory, { recursive: true });
 
-  // Offline mode: trust the cache as-is, no metadata refresh, no pruning.
+  // Offline mode: trust the cache as-is, no metadata refresh, no pruning, and
+  // nothing written: a subset that is not there leaves no empty folder behind.
   if (config.offline) {
     const files = await cachedFiles(directory);
     if (files.length > 0)
@@ -479,6 +479,7 @@ export async function ensureSubset(subset: Subset): Promise<SubsetFiles> {
     throw new Error(`IWAC_OFFLINE is set but there are no cached parquet files for ${subset} in ${directory}`);
   }
 
+  await fs.mkdir(directory, { recursive: true });
   // Settled before anything is written, so it can only be an earlier, complete
   // copy and never the first half of a download that then failed.
   const cached = await cachedFiles(directory).catch(() => []);

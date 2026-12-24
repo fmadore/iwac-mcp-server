@@ -1,4 +1,4 @@
-import { aggregateFilters, exactInput } from "./aggregates/shared.js";
+import { exactInput, selectionFilters, selectionTerms } from "./aggregates/shared.js";
 import { chartResult } from "./shared/chartResults.js";
 import { MAX_INPUT_STRING_CHARS } from "./shared/limits.js";
 import { z } from "zod";
@@ -13,6 +13,7 @@ import {
   COUNTRIES,
   countryParam,
   errorResult,
+  itemId,
   extractMatchingTocEntries,
   canonicalUrl,
   canonicalUrlSql,
@@ -20,12 +21,12 @@ import {
   noteIgnoredOffset,
   pagedBody,
   pipeValueFilterIfExists,
-  pubDateOrder,
   resolveLimit,
   runListQuery,
+  searchOrder,
+  sortParam,
   sourceYears,
   didYouMean,
-  keywordTerms,
   textOffsetParam,
   textResult,
   toolMeta,
@@ -49,9 +50,9 @@ export function registerPublicationTools(server: Server): void {
     {
       ...toolMeta("Search publications"),
       description:
-        "Search Islamic publications (periodical issues, books). `keyword` matches title, subject, table of contents, and full OCR text " +
-        "(TOC hits come back as matching_toc_entries); publications are in French, so French terms are what match. " +
-        "Filter by newspaper/series, subject, country and year. Use list_periodicals to discover series titles, and " +
+        "Search Islamic publications (nearly all whole periodical issues, in French). `keyword` matches title, tags, table " +
+        "of contents (matching lines come back as matching_toc_entries) and full text. Filter by series, subject tag, " +
+        "country and year. Use list_periodicals to discover series titles, and " +
         "get_publication_fulltext for keyword excerpts from a single issue.",
       inputSchema: z.strictObject({
         ...exactInput(),
@@ -59,7 +60,7 @@ export function registerPublicationTools(server: Server): void {
           .string()
           .optional()
           .describe(
-            'French concept keyword; every word must occur in the title, subject, table of contents or OCR; "quote" a phrase',
+            'French; every word must occur, in any order; "quote" a phrase',
           ),
         newspaper: z.string().optional().describe("Periodical/series title (see list_periodicals)"),
         subject: z.string().optional().describe("Subject tag"),
@@ -71,20 +72,21 @@ export function registerPublicationTools(server: Server): void {
           .optional()
           .describe(
             "Islamic lunar month: 1-12, or a name (Ramadan, Chaabane, Chawwal, Dhu al-Hijja). Matches only " +
-              "issues with a full YYYY-MM-DD date — ~83% of them.",
+              "issues with a full YYYY-MM-DD date (~83% of them).",
           ),
         hijri_year: z.number().int().optional().describe("Islamic (Umm al-Qura) year, e.g. 1445"),
+        sort: sortParam(),
         limit: z.number().int().optional().describe("Default 20, max 100"),
         offset: z.number().int().optional(),
       }),
     },
     async (args) => {
       const schema = await ensureView("publications");
-      // Country, dates and the lunar pair are validated by aggregateFilters below.
+      // Country, dates and the lunar pair are validated by selectionFilters below.
       const limit = resolveLimit(args.limit, 20, 100);
       const offset = capOffset(args.offset);
 
-      const selection = aggregateFilters("publications", schema, args);
+      const selection = await selectionFilters("publications", schema, args);
       if (selection.err) return errorResult(selection.err);
       const { where, params } = selection;
 
@@ -92,15 +94,13 @@ export function registerPublicationTools(server: Server): void {
       // without one it is dead weight on every row. The extraction runs as the
       // page's row transform, so the page budget measures the matching entries
       // the caller gets, not the whole TOC (median 7k characters) it drops.
-      const needles = args.keyword_aliases?.length
-        ? [args.keyword ?? "", ...args.keyword_aliases]
-        : keywordTerms(args.keyword, args.keyword_mode);
+      const needles = selectionTerms(args);
       const env = await runListQuery<Record<string, unknown>>({
         subset: "publications",
         where,
         params,
         cols: colsFor("publications", schema, args.keyword ? "withToc" : "summary"),
-        orderBy: pubDateOrder(schema),
+        order: searchOrder("publications", schema, args.sort, selection.keyword),
         limit,
         offset,
         transform: args.keyword
@@ -112,6 +112,7 @@ export function registerPublicationTools(server: Server): void {
             }
           : undefined,
       });
+      if (selection.note) env.note = selection.note;
       if (env.total_matches === 0) Object.assign(env, await didYouMean("publications", schema, args));
       return textResult(env);
     },
@@ -169,7 +170,7 @@ export function registerPublicationTools(server: Server): void {
         "Full OCR text of a publication in 25k-char parts (follow `next_offset`), or ~2000-char excerpts " +
         "around keyword matches (accent-insensitive; capped: see match_count vs excerpts_returned).",
       inputSchema: z.strictObject({
-        publication_id: z.number().int(),
+        publication_id: itemId("publications"),
         keyword: z.string().optional(),
         context_chars: z.number().int().optional().describe("Default 2000, max 5000"),
         max_excerpts: z.number().int().optional().describe("Default 10, max 25"),

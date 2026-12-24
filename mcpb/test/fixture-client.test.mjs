@@ -157,6 +157,9 @@ test("private mode reports its repository and actual OCR coverage", async () => 
       equal(payload.dataset_url, "https://huggingface.co/datasets/fmadore/islam-west-africa-collection-full");
       equal(payload.fulltext_note.startsWith("PRIVATE full mirror"), true);
       equal(payload.fulltext_coverage.articles.with_fulltext > 0, true);
+      // It has nearly every text, whatever the public flag says of the source.
+      const rows = JSON.parse((await client.callTool({ name: "search_articles", arguments: {} })).content[0].text).results;
+      equal(rows.length > 0 && rows.every((row) => row.has_fulltext === undefined), true);
       // The handshake and the research prompt must describe the mirror this
       // instance actually reads, not repeat the public dataset's masking.
       const instructions = client.getInstructions?.() ?? "";

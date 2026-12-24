@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { agreementMetrics } from "../src/tools/shared/agreement.js";
 import { requireSemanticFilters } from "../src/tools/_semantic.js";
-import { colsFor } from "../src/tools/shared/fields.js";
+import { colsFor, labelledBy } from "../src/tools/shared/fields.js";
 import { DEFAULT_SENTIMENT_MODEL, sentimentCols } from "../src/tools/shared/sentiment.js";
 
 test("kappa uses each pair's marginals and keeps ordinal denominator explicit", () => {
@@ -42,8 +42,14 @@ test("empty or degenerate marginals do not produce misleading kappa or NaN", () 
 
 test("inline sentiment identifies its scorer only when a label is projected", () => {
   const schema = new Set(["o:id", sentimentCols(DEFAULT_SENTIMENT_MODEL).polarity]);
-  assert.match(colsFor("articles", schema, "summary"), /'claude-haiku-5-5' AS sentiment_model/);
-  assert.doesNotMatch(colsFor("articles", new Set(["o:id"]), "summary"), /sentiment_model/);
+  // On the record itself when it is read alone, once for the list otherwise.
+  for (const view of ["detail", "fetch"] as const) {
+    assert.match(colsFor("articles", schema, view), /'claude-haiku-5-5' AS sentiment_model/);
+    assert.doesNotMatch(colsFor("articles", new Set(["o:id"]), view), /sentiment_model/);
+  }
+  for (const view of ["summary", "triage", "sentiment"] as const) assert.doesNotMatch(colsFor("articles", schema, view), /sentiment_model/);
+  assert.deepEqual(labelledBy([{ id: 1 }, { id: 2, polarity: "" }]), { sentiment_model: "claude-haiku-5-5" });
+  assert.deepEqual(labelledBy([{ id: 1 }]), {});
 });
 
 test("semantic prefilters reject absent requested columns", () => {

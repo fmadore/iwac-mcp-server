@@ -1,4 +1,4 @@
-import { aggregateFilters, exactInput } from "./aggregates/shared.js";
+import { exactInput, selectionFilters } from "./aggregates/shared.js";
 import { z } from "zod";
 import { MAX_INPUT_STRING_CHARS } from "./shared/limits.js";
 import { ensureView, } from "../db.js";
@@ -13,9 +13,11 @@ import {
   dateRangeFilter,
   detailResult,
   errorResult,
+  itemId,
   likeFilterIfExists,
   pipeValueFilterIfExists,
-  pubDateOrder,
+  searchOrder,
+  sortParam,
   resolveLimit,
   runListQuery,
   didYouMean,
@@ -27,6 +29,18 @@ import {
   type Server,
 } from "./_shared.js";
 
+/**
+ * Rows with their AI abstract, or without, and how many of them fit an answer.
+ * The abstract is ~500 characters on every row, which turns a 100-row page into
+ * ~27k tokens: past the 25k ceiling Claude Code enforces on a tool result, so
+ * the whole answer is discarded rather than trimmed. The lower cap is reported
+ * through the usual limit_warning rather than applied silently.
+ */
+const withAbstract = (wanted: boolean | undefined, limit: number | undefined, defaultLimit: number, max: number) =>
+  wanted
+    ? { view: "triage" as const, limit: resolveLimit(limit, 10, 25, `\`with_description\` adds a ~500-char abstract per row; drop it for up to ${max}.`) }
+    : { view: "summary" as const, limit: resolveLimit(limit, defaultLimit, max) };
+
 export function registerArticleTools(server: Server): void {
   // === search_articles =====================================================
   server.registerTool(
@@ -34,15 +48,16 @@ export function registerArticleTools(server: Server): void {
     {
       ...toolMeta("Search newspaper articles"),
       description:
-        "Search IWAC newspaper articles by keyword (title + OCR + AI abstracts, French and English), country, newspaper, subject, " +
-        "and date range. The press is French; English terms match only the English abstract. Matching is accent- and case-insensitive.",
+        "Search IWAC newspaper articles. `subject` takes a curated tag under any usual name (Tabaski, voile, COSIM): the " +
+        "surest way to a theme, person or association. `keyword` matches title, tags, AI abstracts (French and English) " +
+        "and the full text where it is public. The press is French. Accents and case do not matter.",
       inputSchema: z.strictObject({
         ...exactInput(),
         keyword: z
           .string()
           .optional()
           .describe(
-            'Concept keyword; every word must occur (any order) in the title, OCR or French/English AI abstracts; "quote" a phrase. Prefer French for the OCR; an English term still matches via the English abstract',
+            'Every word must occur, in any order; "quote" a phrase. An English term matches only the English abstract',
           ),
         country: countryParam(),
         newspaper: z.string().optional(),
@@ -54,7 +69,7 @@ export function registerArticleTools(server: Server): void {
           .optional()
           .describe(
             "Islamic lunar month: 1-12, or a name (Ramadan, Chaabane, Chawwal, Dhu al-Hijja). Pulls the articles " +
-              "behind an observance peak — matches only items with a full YYYY-MM-DD date.",
+              "behind an observance peak. Matches only items with a full YYYY-MM-DD date.",
           ),
         hijri_year: z.number().int().optional().describe("Islamic (Umm al-Qura) year, e.g. 1445"),
         with_description: z
@@ -63,29 +78,17 @@ export function registerArticleTools(server: Server): void {
           .describe(
             "Include each article's ~500-char AI abstract (description_ai) for triage without get_article. Adds ~125 tokens/row, so `limit` defaults to 10 and caps at 25 while this is on.",
           ),
+        sort: sortParam(),
         limit: z.number().int().optional().describe("Default 20, max 100 (10 and 25 with with_description)"),
         offset: z.number().int().optional(),
       }),
     },
     async (args) => {
       const schema = await ensureView("articles");
-      // Country, dates and the lunar pair are validated by aggregateFilters below.
-      // `with_description` attaches a ~500-char AI abstract to every row, which
-      // turns a 100-row page into ~27k tokens — past the 25k ceiling Claude Code
-      // enforces on a tool result, so the whole answer is discarded rather than
-      // trimmed. The tool description has always said "pass a smaller limit
-      // (≤10)"; this makes the advice binding, and the clamp is reported through
-      // the usual limit_warning rather than applied silently.
-      const limit = args.with_description
-        ? resolveLimit(
-            args.limit,
-            10,
-            25,
-            "`with_description` adds a ~500-char abstract per row; drop it to page 100 at a time.",
-          )
-        : resolveLimit(args.limit, 20, 100);
+      // Country, dates and the lunar pair are validated by selectionFilters below.
+      const { view, limit } = withAbstract(args.with_description, args.limit, 20, 100);
       const offset = capOffset(args.offset);
-      const selection = aggregateFilters("articles", schema, args);
+      const selection = await selectionFilters("articles", schema, args);
       if (selection.err) return errorResult(selection.err);
       const { where, params } = selection;
 
@@ -93,12 +96,12 @@ export function registerArticleTools(server: Server): void {
         subset: "articles",
         where,
         params,
-        // `triage` = the summary row plus the AI abstract (with_description).
-        cols: colsFor("articles", schema, args.with_description ? "triage" : "summary"),
-        orderBy: pubDateOrder(schema),
+        cols: colsFor("articles", schema, view),
+        order: searchOrder("articles", schema, args.sort, selection.keyword),
         limit,
         offset,
       });
+      if (selection.note) env.note = selection.note;
       if (env.total_matches === 0) Object.assign(env, await didYouMean("articles", schema, args));
       return textResult(env);
     },
@@ -113,7 +116,7 @@ export function registerArticleTools(server: Server): void {
         "Get one article (by id): full metadata, the AI abstract (description_ai), AI sentiment, and OCR text, " +
         "in 25k-char parts (follow `next_offset`). Pass a `keyword` to get ~2000-char excerpts around each match instead.",
       inputSchema: z.strictObject({
-        article_id: z.number().int(),
+        article_id: itemId("articles"),
         keyword: z
           .string()
           .optional()
@@ -148,6 +151,7 @@ export function registerArticleTools(server: Server): void {
         newspaper: z.string().optional(),
         date_from: z.string().optional().describe("YYYY-MM-DD (or YYYY)"),
         date_to: z.string().optional().describe("YYYY-MM-DD (or YYYY)"),
+        with_description: z.boolean().optional().describe("Include each AI abstract; max 25 rows"),
         limit: z.number().int().optional().describe("Default 10, max 50"),
       }),
     },
@@ -156,12 +160,13 @@ export function registerArticleTools(server: Server): void {
       if (country.err) return errorResult(country.err);
       const dates = validateDateBounds(args.date_from, args.date_to);
       if (dates.err) return errorResult(dates.err);
+      const { view, limit } = withAbstract(args.with_description, args.limit, 10, 50);
       return runSemanticSearchTool({
         subset: "articles",
         embeddingColumn: EMBEDDING_COLUMNS.articles,
         query: args.query,
-        limit: resolveLimit(args.limit, 10, 50),
-        summaryView: "summary",
+        limit,
+        summaryView: view,
         buildCandidateFilters: (schema, where, params) => {
           requireSemanticFilters(schema, { country: country.canonical, newspaper: args.newspaper, pub_date: args.date_from?.trim() || args.date_to?.trim() });
           pipeValueFilterIfExists(schema, where, params, "country", country.canonical);

@@ -32,7 +32,11 @@ export function newspapersView(p: NewspapersPayload): ViewResult {
         key: outletKey(r),
         label: r.newspaper ?? "(untitled)",
         value: r.article_count ?? 0,
-        note: [r.country, r.earliest_date ? `${r.earliest_date.slice(0, 4)}–${r.latest_date?.slice(0, 4)}` : null]
+        note: [
+          r.country,
+          r.earliest_date ? `${r.earliest_date.slice(0, 4)}–${r.latest_date?.slice(0, 4)}` : null,
+          r.fulltext_percent === undefined ? null : `${r.fulltext_percent}% with full text`,
+        ]
           .filter(Boolean)
           .join(", "),
       })),
@@ -55,8 +59,8 @@ export function newspapersView(p: NewspapersPayload): ViewResult {
             "iwac-newspapers.csv",
             "text/csv",
             csv([
-              ["newspaper", "country", "articles", "earliest_date", "latest_date"],
-              ...all.map((r) => [r.newspaper, r.country, r.article_count, r.earliest_date, r.latest_date]),
+              ["newspaper", "country", "articles", "fulltext_percent", "earliest_date", "latest_date"],
+              ...all.map((r) => [r.newspaper, r.country, r.article_count, r.fulltext_percent, r.earliest_date, r.latest_date]),
             ]),
           ),
       },

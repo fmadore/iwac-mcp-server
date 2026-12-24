@@ -6,6 +6,55 @@ full notes, which are also its GitHub Release body, live in
 Git history and on the [releases page](https://github.com/fmadore/iwac-mcp-server/releases).
 [docs/decisions.md](docs/decisions.md) records the decisions in force.
 
+## 7.0.0 (2026-12-24)
+
+**Counts that change.** A keyword now reads the same fields in every tool: title,
+tags, AI abstracts, tables of contents and public full text. Tags were left out
+of the article search before, so totals rise, most of all for themes whose
+articles have no public text: `laïcité` 301 to 616 articles, `zakat` 283 to 465,
+`terrorisme` 1,178 to 2,660, `radicalisation` 103 to 914. Exports made with an
+earlier version keep their own `analysis_version`; new ones say
+`iwac-research-v4`.
+
+**Finding sources.** A `subject` filter answers to any usual name of a tag
+(`Tabaski`, `voile`, `COSIM`) and a `note` names the tag used; a keyword that is
+also a tag points to it, and an empty answer suggests the tags that hold the
+words typed or are spelled like them. Keyword searches are ordered by relevance
+(`order`), with `sort` for newest or oldest first. Authors are found in either
+name order, index names with or without a title (Cheikh, El Hadj, Président), and
+`list_subjects` includes the event tags.
+
+**Uneven full text.** Answers say when the share of readable articles differs too
+much between countries, decades or newspapers for keyword counts to be compared.
+`normalize_by` now returns `share_percent`, left out only where a month-by-month
+answer by country or newspaper is too long to hold it. Rows carry `has_fulltext`,
+and recordings `has_transcription`.
+
+**Citations.** BibTeX and CSL-JSON exports name the journal of an article or
+review (all 475 lacked it), the university of a thesis and the event of a talk,
+and split an author's name where the index records the family name.
+
+**Speed.** An accent-folded copy of the article and periodical text is kept in
+memory (about 200 MB; `IWAC_TEXT_CACHE=false` turns it off). Keyword searches run
+four times faster on articles and ten times faster on periodicals, and `search`
+answers a question of ten words in under 2 seconds instead of 11 or more. The
+HTTP server prepares the copy at start-up; the desktop server builds it at the
+first keyword search and drops it after 15 idle minutes. A query that needs more
+memory than the server allows says so, and how to narrow it.
+
+**Answers that change shape.** `sentiment_model` appears once per list instead of
+on every row; `search_coverage` appears in `search` only when a category was
+missed; a concordance lists only the items whose text holds the word
+(`listed_matches`); `media_url` no longer offers a picture of a disc as a
+recording; `snapshot_id` also covers the authority index wherever tags or names
+were read through it.
+
+**Guidance.** The research guide is about half its former length, its figures and
+tags were checked against the December 2026 data, and `fetch` opens it
+(`skill://iwac-mcp/SKILL.md`) for clients that receive only tools. Its example
+citation, which linked to another article, is corrected. The live test fails when
+the guide names a tag the index no longer has. [Notes](docs/releases/v7.0.0.md).
+
 ## 6.10.0 (2026-12-22)
 
 **Search.** `l'islam` and `l’islam`, `cœur` and `coeur` are now one spelling, in

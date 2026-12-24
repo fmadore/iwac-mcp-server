@@ -113,6 +113,8 @@ export interface CollectionPayload extends ChartPayloadBase {
   fulltext_coverage?: Record<string, Coverage>;
   fulltext_note?: string;
   articles_by_country?: Record<string, number>;
+  /** Percent of articles with full text, by country and by decade. */
+  article_fulltext_percent?: { by_country?: Record<string, number>; by_decade?: Record<string, number> };
   newspaper_count?: number;
   date_range?: { earliest?: string; latest?: string };
 }
@@ -136,6 +138,7 @@ export interface CooccurrencePayload extends ChartPayloadBase {
 export interface Country {
   country?: string;
   article_count?: number;
+  fulltext_percent?: number;
   newspaper_count?: number;
   date_range?: { earliest?: string; latest?: string };
   polarity?: Record<string, number>;
@@ -196,6 +199,7 @@ export interface Newspaper {
   newspaper?: string;
   country?: string;
   article_count?: number;
+  fulltext_percent?: number;
   earliest_date?: string;
   latest_date?: string;
 }
@@ -420,6 +424,8 @@ export interface RecordRow extends Record<string, unknown> {
 }
 export interface RecordsPayload extends ResearchPayload<RecordRow> {
   mode?: string;
+  /** Concordance: how many of `total_matches` have the keyword in their text, the ones it pages through. */
+  listed_matches?: number;
   offset?: number;
   limit?: number;
   has_more?: boolean;

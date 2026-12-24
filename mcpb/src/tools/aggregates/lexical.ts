@@ -4,7 +4,7 @@ import { z } from "zod";
 import { ensureView, q, query, queryScalarSingle, viewName } from "../../db.js";
 import { CHARTS_UI_META, VIEW } from "../appUi.js";
 import { COUNTRIES, emptySelectionNote, errorResult, joinNotes, limitSentence, resolveLimit, sourceYears, toolMeta, validateEnum, type Server } from "../_shared.js";
-import { aggregateFilters, filterInputs, withScope } from "./shared.js";
+import { filterInputs, selectionFilters, withScope } from "./shared.js";
 
 const GROUP_FIELDS = ["year", "newspaper", "country"] as const;
 
@@ -61,7 +61,7 @@ export function registerLexicalTools(server: Server): void {
       const top = resolveLimit(args.top_n, 20, 60);
       const topN = top.value;
 
-      const filters = aggregateFilters("articles", schema, { ...args, country: country.canonical });
+      const filters = await selectionFilters("articles", schema, { ...args, country: country.canonical });
       if (filters.err) return errorResult(filters.err);
       const { echo } = filters;
       return withScope("articles", filters, Boolean(args.keyword), async ({ params, whereSql }) => {
@@ -138,6 +138,7 @@ export function registerLexicalTools(server: Server): void {
         if (excluded) payload.readability_excluded = excluded;
         const note = joinNotes(
           await emptySelectionNote("articles", schema, total, args),
+          filters.note,
           groupBy !== "year" && limitSentence(top, "top_n"),
           groupBy === "newspaper" && rows.length >= topN && `Newspapers listed: the top ${topN} by matching items.`,
         );

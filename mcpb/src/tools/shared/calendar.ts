@@ -131,7 +131,7 @@ export function requireHijriColumns(
     error: `Subset '${subset}' has no Hijri date columns (${missing.join(", ")}) in this dataset revision.`,
     note:
       "Lunar dates are precomputed by the IWAC pipeline and only cover subsets whose date marks an event " +
-      "in the Islamic calendar (articles, publications, documents, audiovisual, images — not references). " +
+      "in the Islamic calendar (articles, publications, documents, audiovisual, images, but not references). " +
       "Use the Gregorian calendar for this subset.",
   };
 }

@@ -82,6 +82,13 @@ test("semantic search ranks by similarity, and only among the records its filter
     assert.deepEqual(ids(all), ["101", "105"]);
     assert.ok(Math.abs(all.results[0].similarity_score - 0.9 / Math.hypot(0.9, 0.1, 0.05, 0.02)) < 1e-4);
     assert.equal(all.candidate_count, undefined);
+    assert.equal(all.sentiment_model, "claude-haiku-5-5");
+    assert.ok(all.results.every((r) => r.description_ai === undefined));
+    // With their abstracts, fewer rows fit an answer, and it says so.
+    const read = await search("semantic_search_articles", { query: "hadj", with_description: true, limit: 50 });
+    assert.ok(read.results.find((r) => String(r.id) === "101").description_ai);
+    assert.deepEqual([read.limit, read.requested_limit], [25, 50]);
+    assert.match(read.limit_warning, /with_description/);
     const benin = await search("semantic_search_articles", { query: "hadj", country: "Benin" });
     assert.deepEqual([ids(benin), benin.candidate_count], [["101", "106"], 2]);
     const dated = await search("semantic_search_articles", { query: "ramadan", date_from: "2010-11-01", date_to: "2010-11-01" });

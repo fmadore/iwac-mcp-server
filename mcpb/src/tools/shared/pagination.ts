@@ -1,7 +1,11 @@
 import { query, queryScalarSingle, viewName, type Bindable, type Row } from "../../db.js";
 import type { Subset } from "../../config.js";
-import { foldSql } from "./fold.js";
+import { tagNamesSql, withoutTitles } from "./authority.js";
+import { labelledBy } from "./fields.js";
+import { equalsFilterIfExists, MAX_KEYWORD_TERMS } from "./filters.js";
+import { foldedEquals, foldSql, foldText, foldTextSql, substringMatch, wholeWordPattern } from "./fold.js";
 import { type ResolvedLimit, limitWarning } from "./limits.js";
+import type { ListOrder } from "./relevance.js";
 
 // -----------------------------------------------------------------------------
 // Pagination
@@ -12,12 +16,16 @@ export interface PaginationEnvelope<T> {
   total_matches: number;
   offset: number;
   limit: number;
+  /** The order of `results`, on the searches that can be asked for one. */
+  order?: ListOrder["name"];
   has_more: boolean;
   next_offset?: number;
   requested_limit?: number;
   limit_warning?: string;
   /** True when the page stopped short of `limit` to stay within PAGE_CHAR_BUDGET. */
   response_limited?: boolean;
+  /** The model behind the AI labels on article rows. */
+  sentiment_model?: string;
   /** Optional semantics note a tool can attach (e.g. list_locations' mentioned-in caveat). */
   note?: string;
   /** Set on a filtered list that matched nothing (see EMPTY_FILTER_HINT). */
@@ -91,54 +99,105 @@ export async function paginated<T>(
 /**
  * Run the standard "filtered, ordered, paginated list" query shared by every
  * search/list tool: assemble the WHERE clause, run a COUNT and a page query
- * against the subset's view, and return a pagination envelope. `cols` and
- * `orderBy` are subset-specific and supplied by the caller.
+ * against the subset's view, and return a pagination envelope. `cols` and the
+ * order are subset-specific and supplied by the caller: a search passes the
+ * `order` searchOrder built, which the envelope names; a list its ORDER BY.
  */
 export async function runListQuery<T = Row>(opts: {
   subset: Subset;
   where: string[];
   params: Bindable[];
   cols: string;
-  orderBy: string;
+  order: ListOrder | string;
   limit: ResolvedLimit;
   offset: number;
   /** Reshapes each row in place before the page budget measures it. */
   transform?: (row: T) => void;
 }): Promise<PaginationEnvelope<T>> {
-  const { subset, where, params, cols, orderBy, limit, offset, transform } = opts;
+  const { subset, where, params, cols, limit, offset, transform } = opts;
+  const order = typeof opts.order === "string" ? { sql: opts.order, params: [], name: undefined } : opts.order;
   const view = viewName(subset);
   const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
   const countSql = `SELECT COUNT(*) FROM ${view} ${whereSql}`;
-  const pageSql = `SELECT ${cols} FROM ${view} ${whereSql} ${orderBy} LIMIT ${limit.value} OFFSET ${offset}`;
-  const env = await paginated<T>(countSql, params, pageSql, params, offset, limit, transform);
+  const pageSql = `SELECT ${cols} FROM ${view} ${whereSql} ${order.sql} LIMIT ${limit.value} OFFSET ${offset}`;
+  const env = await paginated<T>(countSql, params, pageSql, [...params, ...order.params], offset, limit, transform);
+  if (order.name) env.order = order.name;
+  Object.assign(env, labelledBy(env.results));
   if (env.total_matches === 0 && where.length) env.hint = EMPTY_FILTER_HINT;
   return env;
 }
 
 /**
- * Up to five stored values of `column` close to `value` (Jaro-Winkler ≥ 0.85
- * on folded text), for a filter that matched nothing: "Tidjaniya" → the
- * collection's "Tijaniyya". Pipe-joined columns are exploded first. Empty when
- * the column is absent or nothing is close.
+ * Up to five values the filter would accept that are close to `value`, for a
+ * filter that matched nothing: "Ramadhan" → "Ramadan", "aïd" → "Aïd el-Fitr".
+ * Empty when nothing is close, and when the value itself is stored: then
+ * another filter excluded everything, and repeating the value back as a
+ * suggestion says nothing.
  */
-export async function nearMissValues(
+async function nearMissValues(
   subset: Subset,
   schema: Set<string>,
-  column: string,
+  field: "subject" | "newspaper",
   value: string | undefined,
-  pipeJoined: boolean,
 ): Promise<string[]> {
-  if (!value?.trim() || !schema.has(column)) return [];
-  const col = `"${column.replaceAll('"', '""')}"`;
-  const values = pipeJoined
-    ? `SELECT DISTINCT trim(unnest(str_split(coalesce(${col}, ''), '|'))) AS value FROM ${viewName(subset)}`
-    : `SELECT DISTINCT trim(${col}) AS value FROM ${viewName(subset)}`;
-  const score = `jaro_winkler_similarity(${foldSql("value")}, ${foldSql("?")})`;
+  if (!value?.trim() || !schema.has(field)) return [];
+  // A tag is matched whole, a newspaper as a substring.
+  return field === "subject"
+    ? closeNames(await tagNamesSql(subset), value)
+    : closeNames(
+        `SELECT trim("newspaper") AS value, value AS title, COUNT(*) AS n FROM ${viewName(subset)} GROUP BY 1`,
+        value,
+        substringMatch(value.trim()),
+      );
+}
+
+/** The names of the authority index, of one `type` if given, close to one it
+ * does not hold: the press spells most of them several ways. */
+export async function closeIndexNames(schema: Set<string>, name: string, type?: string): Promise<string[]> {
+  if (!name.trim() || !schema.has("Titre")) return [];
+  const where: string[] = [];
+  const params: Bindable[] = [];
+  equalsFilterIfExists(schema, where, params, "Type", type);
+  const entry =
+    `trim("Titre") AS title, ${schema.has("frequency") ? "frequency" : "0"} AS n FROM ${viewName("index")}` +
+    (where.length ? ` WHERE ${where.join(" AND ")}` : "");
+  const names = [`SELECT trim("Titre") AS value, ${entry}`];
+  if (schema.has("Titre alternatif")) names.push(`SELECT trim(unnest(str_split(coalesce("Titre alternatif", ''), '|'))), ${entry}`);
+  return closeNames(names.join(" UNION ALL "), name, undefined, names.flatMap(() => params));
+}
+
+/** The Jaro-Winkler similarity, on folded text, from which a spelling is close. */
+const CLOSE = 0.85;
+/** What holding every word typed is worth beside it: "Aïd el-Fitr" before "AICD" for "aïd". */
+const HOLDS_WORDS = 0.95;
+
+/**
+ * The titles of the five records whose `names` are closest to the one typed,
+ * most used first among equals; none when `own` says it is one of them. `names`
+ * is SQL listing each name as `value`, with its record's `title` and usage `n`.
+ */
+async function closeNames(
+  names: string,
+  value: string,
+  substring?: ReturnType<typeof substringMatch>,
+  namesParams: readonly Bindable[] = [],
+): Promise<string[]> {
+  const typed = value.trim();
+  const own = substring ? { sql: substring.sql("value"), param: substring.param } : { sql: foldedEquals("value"), param: typed };
+  // "Président Compaoré" is close to Compaoré, not to every president.
+  const name = withoutTitles(typed) ?? typed;
+  const words = name.split(/\s+/).slice(0, MAX_KEYWORD_TERMS).map((word) => wholeWordPattern(foldText(word)));
+  const holds = words.map(() => `regexp_matches(${foldTextSql("value")}, ?)`).join(" AND ");
   const rows = await query(
-    `SELECT value FROM (${values}) WHERE value <> '' AND ${score} >= 0.85 ORDER BY ${score} DESC, value LIMIT 5`,
-    [value.trim(), value.trim()],
+    `SELECT title, bool_or(own) AS own FROM (
+       SELECT title, n, ${own.sql} AS own,
+              greatest(jaro_winkler_similarity(${foldSql("value")}, ${foldSql("?")}), CASE WHEN ${holds} THEN ${HOLDS_WORDS} ELSE 0 END) AS score
+       FROM (${names}) WHERE value <> ''
+     ) GROUP BY title HAVING bool_or(own) OR max(score) >= ${CLOSE}
+     ORDER BY bool_or(own) DESC, max(score) DESC, max(n) DESC, title LIMIT 5`,
+    [own.param, name, ...words, ...namesParams],
   );
-  return rows.map((row) => String(row.value));
+  return rows[0]?.own ? [] : rows.map((row) => String(row.title));
 }
 
 /** `{ did_you_mean }` for the free-text filters of a search that matched
@@ -149,8 +208,8 @@ export async function didYouMean(
   filters: { subject?: string; newspaper?: string },
 ): Promise<{ did_you_mean?: Record<string, string[]> }> {
   const [subject, newspaper] = await Promise.all([
-    nearMissValues(subset, schema, "subject", filters.subject, true),
-    nearMissValues(subset, schema, "newspaper", filters.newspaper, false),
+    nearMissValues(subset, schema, "subject", filters.subject),
+    nearMissValues(subset, schema, "newspaper", filters.newspaper),
   ]);
   const found = Object.fromEntries(
     Object.entries({ subject, newspaper }).filter(([, values]) => values.length),

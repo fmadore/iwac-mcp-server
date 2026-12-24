@@ -1,19 +1,13 @@
 import { q, type Bindable } from "../../db.js";
-import { foldedEquals, foldSql, substringMatch } from "./fold.js";
+import type { Subset } from "../../config.js";
+import { TEXT_COLS } from "./fields.js";
+import { foldedCopy } from "./foldedText.js";
+import { foldedEquals, foldKey, foldSql, substringMatch } from "./fold.js";
 
 // -----------------------------------------------------------------------------
 // WHERE-clause helpers (all matching is accent- and case-insensitive)
 // -----------------------------------------------------------------------------
 
-// TEXT_COLS — the free-text columns each subset's keyword search matches — is
-// derived from the SUBSET_FIELDS descriptor below (fields tagged `searchable`).
-
-/**
- * Append ONE literal-substring predicate, OR-ed across the subset's text
- * columns (those present in this dataset revision), accent- and
- * case-insensitive. The building block of allTermsFilter below, which is what
- * the search tools apply to a keyword.
- */
 export type KeywordMode = "literal" | "all_terms";
 
 /** Most terms one keyword may split into, so a pasted paragraph cannot build
@@ -60,42 +54,50 @@ export function keywordTerms(keyword: string | undefined, mode?: KeywordMode): s
  * keyword (D7's silent-widening trap). A blank keyword stays "no keyword". */
 export const EMPTY_KEYWORD_ERROR = "keyword has no search term (an empty quoted phrase?), so nothing would be filtered";
 
-/** True when `keyword` holds text that splits into no term at all. */
+/** True when `keyword` holds text but nothing to look for: no term at all, or
+ * only accents without a letter, which match every item. */
 export function keywordHasNoTerms(keyword: string | undefined, terms: readonly string[]): boolean {
-  return terms.length === 0 && !!keyword?.trim();
+  return !!keyword?.trim() && !terms.some(foldKey);
 }
 
-/** Require every term of `keyword` (see keywordTerms) across `cols`. Returns
+/** Require every term of `keyword` (see keywordTerms) in the subset's text. Returns
  * an error message when the keyword splits into too many terms, or into none. */
 export function allTermsFilter(
+  subset: Subset,
   schema: Set<string>,
   where: string[],
   params: Bindable[],
-  cols: readonly string[],
   keyword: string | undefined,
-  mode?: KeywordMode,
 ): string | undefined {
-  const terms = keywordTerms(keyword, mode);
+  const terms = keywordTerms(keyword);
   if (terms.length > MAX_KEYWORD_TERMS)
     return `A keyword matches at most ${MAX_KEYWORD_TERMS} terms; quote a phrase or narrow it`;
   if (keywordHasNoTerms(keyword, terms)) return EMPTY_KEYWORD_ERROR;
-  for (const term of terms) keywordFilter(schema, where, params, cols, term);
+  for (const term of terms) keywordFilter(subset, schema, where, params, term);
   return undefined;
 }
 
+/**
+ * Append ONE literal-substring predicate, OR-ed across the subset's searchable
+ * columns (`cols`, by default all of TEXT_COLS) that this dataset revision has,
+ * accent- and case-insensitive. Read from the folded copy once a caller had it
+ * built (foldedText.ts prepareFoldedText); the answer is the same either way.
+ */
 export function keywordFilter(
+  subset: Subset,
   schema: Set<string>,
   where: string[],
   params: Bindable[],
-  cols: readonly string[],
-  keyword: string | undefined,
+  term: string,
+  cols: readonly string[] = TEXT_COLS[subset],
 ): void {
-  if (!keyword) return;
   const present = cols.filter((col) => schema.has(col));
-  if (!present.length) return;
-  const match = substringMatch(keyword);
-  where.push(`(${present.map((col) => match.sql(q(col))).join(" OR ")})`);
-  for (let i = 0; i < present.length; i++) params.push(match.param);
+  if (!term || !present.length) return;
+  const match = substringMatch(term);
+  const copy = foldedCopy(subset);
+  const any = present.map((col) => (copy ? match.folded(q(col)) : match.sql(q(col)))).join(" OR ");
+  where.push(copy ? `"o:id" IN (SELECT __id FROM ${copy} WHERE ${any})` : `(${any})`);
+  params.push(...present.map(() => match.param));
 }
 
 /** Append an accent-insensitive whole-value `col = value` to a WHERE list, if the column exists. */
@@ -126,6 +128,37 @@ export function likeFilterIfExists(
   const match = substringMatch(value);
   where.push(match.sql(q(column)));
   params.push(match.param);
+}
+
+/**
+ * Append "one of the `|`-separated names holds every word of `value`": the
+ * collection writes "Frédérick Madore", a bibliography "Madore, Frédérick".
+ * The words must share one name, so a co-author's first name never combines
+ * with another's surname.
+ */
+export function personFilterIfExists(
+  schema: Set<string>,
+  where: string[],
+  params: Bindable[],
+  column: string,
+  rawValue: string | undefined,
+): void {
+  if (!rawValue?.trim() || !schema.has(column)) return;
+  const words = rawValue.split(/[\s,]+/).filter(Boolean);
+  if (!words.length) {
+    where.push("FALSE"); // "," names nobody; without a condition it returned everyone.
+    return;
+  }
+  if (words.length > MAX_KEYWORD_TERMS) {
+    likeFilterIfExists(schema, where, params, column, rawValue);
+    return;
+  }
+  const matches = words.map(substringMatch);
+  where.push(
+    `len(list_filter(str_split(coalesce(${q(column)}, ''), '|'), ` +
+      `lambda x: ${matches.map((match) => match.sql("x")).join(" AND ")})) > 0`,
+  );
+  params.push(...matches.map((match) => match.param));
 }
 
 /**
@@ -190,6 +223,15 @@ export function pipeValueEquals(colExpr: string): string {
   return (
     `list_contains(list_transform(str_split(coalesce(${colExpr}, ''), '|'), ` +
     `lambda x: ${foldSql("x")}), ${foldSql("?")})`
+  );
+}
+
+/** pipeValueEquals for any one of `count` values, splitting the cell once. */
+export function pipeValueIn(colExpr: string, count: number): string {
+  if (count === 1) return pipeValueEquals(colExpr);
+  return (
+    `list_has_any(list_transform(str_split(coalesce(${colExpr}, ''), '|'), ` +
+    `lambda x: ${foldSql("x")}), [${Array.from({ length: count }, () => foldSql("?")).join(", ")}])`
   );
 }
 

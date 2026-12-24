@@ -2,9 +2,9 @@
   "manifest_version": "0.3",
   "name": "iwac-mcp-server",
   "display_name": "Islam West Africa Collection (IWAC)",
-  "version": "6.10.0",
+  "version": "7.0.0",
   "description": "Read-only access to the Islam West Africa Collection via Hugging Face datasets.",
-  "long_description": "Search and analyse the Islam West Africa Collection (IWAC) on Islam and Muslims in Benin, Burkina Faso, Côte d'Ivoire, Niger, Nigeria and Togo: ~16,700 newspaper articles (1961 to today, each with an AI abstract), 1,500 Islamic publications (searchable by keyword, subject, series and table of contents), 5,000 authority records (persons, places, organisations, events, subjects), ~1,800 audiovisual items, 860+ academic references, archival documents and fieldwork photographs. All matching is accent- and case-insensitive, and every result links to its canonical record on islam.zmo.de.\n\nBeyond search and item reading, the tools describe whole selections: coverage over time (Gregorian or Islamic calendar, with normalised shares), LDA topics, subject, place and byline rankings, co-occurrence, a place map, lexical metrics, an embedding scatter and nearest neighbours for spotting reprints. A research workbench adds keyword-in-context reading, coverage heatmaps, two-selection comparison and CSL-JSON/BibTeX exports with dataset provenance. In hosts that support MCP Apps, fourteen tools render interactive views: charts, a place map and the research workbench.\n\nAI sentiment (polarity, centrality, subjectivity) comes from six independent models (gpt-5-6-luna, mistral-small-2603, deepseek-v4-flash-0731, gemma-4-31b-it, qwen3-8-27b and claude-haiku-5-5) plus their precomputed majority, with inter-model agreement and kappa reported alongside. claude-haiku-5-5 is the default, because it alone has read the newest arrivals. The models do not all cover the same articles, so each reports its own coverage, and the very latest additions may not be scored yet.\n\n**No API key is required.** Four semantic-search tools find articles, publications, academic references and photographs by meaning (for photographs, describe what the image shows). They run EmbeddingGemma 2, the model the corpus was embedded with, on your machine, so no query leaves your computer. The first semantic search downloads the model once (~350 MB).\n\nOn first use the server downloads ~265 MB of parquet data from Hugging Face into a local cache. The public dataset carries full OCR text only where the item is public on islam.zmo.de (under half of the articles, most publications); titles, subjects and AI abstracts remain searchable for every item.",
+  "long_description": "Search and analyse the Islam West Africa Collection (IWAC) on Islam and Muslims in Benin, Burkina Faso, Côte d'Ivoire, Niger, Nigeria and Togo: ~16,700 newspaper articles (1961 to today, each with an AI abstract), 1,500 Islamic publications (searchable by keyword, subject, series and table of contents), 7,400 authority records (persons, places, organisations, events, subjects), ~1,800 audiovisual items, 1,240 academic references, and small sets of documents and fieldwork photographs. All matching is accent- and case-insensitive, and every result links to its canonical record on islam.zmo.de.\n\nBeyond search and item reading, the tools describe whole selections: coverage over time (Gregorian or Islamic calendar, with normalised shares), LDA topics, subject, place and byline rankings, co-occurrence, a place map, lexical metrics, an embedding scatter and nearest neighbours for spotting reprints. A research workbench adds keyword-in-context reading, coverage heatmaps, two-selection comparison and CSL-JSON/BibTeX exports with dataset provenance. In hosts that support MCP Apps, fourteen tools render interactive views: charts, a place map and the research workbench.\n\nAI sentiment (polarity, centrality, subjectivity) comes from six independent models (gpt-5-6-luna, mistral-small-2603, deepseek-v4-flash-0731, gemma-4-31b-it, qwen3-8-27b and claude-haiku-5-5) plus their precomputed majority, with inter-model agreement and kappa reported alongside. claude-haiku-5-5 is the default, because it alone has read the newest arrivals. The models do not all cover the same articles, so each reports its own coverage, and the very latest additions may not be scored yet.\n\n**No API key is required.** Four semantic-search tools find articles, publications, academic references and photographs by meaning (for photographs, describe what the image shows). They run EmbeddingGemma 2, the model the corpus was embedded with, on your machine, so no query leaves your computer. The first semantic search downloads the model once (~350 MB).\n\nOn first use the server downloads ~265 MB of parquet data from Hugging Face into a local cache. The public dataset carries full OCR text only where the item is public on islam.zmo.de (under half of the articles, most publications); titles, subjects and AI abstracts remain searchable for every item.",
   "author": {
     "name": "Frédérick Madore",
     "email": "frederick.madore@uni-bayreuth.de",
@@ -51,11 +51,11 @@
   "tools": [
     {
       "name": "search",
-      "description": "Cross-subset search across IWAC articles, publications, documents, references, index records, audiovisual materials, and photographs. Two-phase: curated metadata first, full OCR only when needed. Returns namespaced ids for fetch."
+      "description": "Search across IWAC articles, publications, documents, references, index records, audiovisual materials and photographs. Curated metadata comes first, full text only when needed. Returns namespaced ids for fetch."
     },
     {
       "name": "fetch",
-      "description": "Fetch one IWAC item by a namespaced id returned from search, including canonical URL, text, category, and metadata."
+      "description": "Read one IWAC item by an id returned from search: canonical URL, text, category and metadata. Also opens the built-in research guide."
     },
     {
       "name": "explore_corpus",
@@ -63,7 +63,7 @@
     },
     {
       "name": "search_articles",
-      "description": "Search newspaper articles by French keyword (title, OCR, French and English AI abstracts), country, newspaper, subject, Gregorian date range, or Islamic (Hijri) month and year."
+      "description": "Search newspaper articles by curated subject tag (under any of its usual names), French keyword (title, tags, AI abstracts, full text), country, newspaper, Gregorian date range, or Islamic (Hijri) month and year."
     },
     {
       "name": "get_article",
@@ -83,7 +83,7 @@
     },
     {
       "name": "search_index",
-      "description": "Search the authority index (persons, places, organisations, events, subjects)."
+      "description": "Search the authority index (persons, places, organisations, events, subjects) by any usual name, or by Wikidata, ORCID or OpenAlex identifier."
     },
     {
       "name": "get_index_entry",
@@ -91,7 +91,7 @@
     },
     {
       "name": "list_subjects",
-      "description": "List subject terms ranked by frequency."
+      "description": "List the curated subject tags (themes and events), ranked by frequency."
     },
     {
       "name": "list_locations",
@@ -115,7 +115,7 @@
     },
     {
       "name": "get_temporal_distribution",
-      "description": "Coverage over time: counts of matching items per Gregorian or Hijri year or month, or pooled into the twelve lunar months, optionally grouped by country or newspaper and normalised into shares with explicit denominators. Renders as an interactive chart in hosts that support MCP Apps."
+      "description": "Coverage over time: counts of matching items per Gregorian or Hijri year or month, or pooled into the twelve lunar months, optionally grouped by country or newspaper and expressed as percentages with explicit denominators. Renders as an interactive chart in hosts that support MCP Apps."
     },
     {
       "name": "get_topic_distribution",
@@ -147,7 +147,7 @@
     },
     {
       "name": "search_publications",
-      "description": "Search Islamic publications (periodical issues, books) by French keyword (title, subject, table of contents, OCR), series, subject, country, year, or Islamic (Hijri) month and year."
+      "description": "Search Islamic publications (nearly all periodical issues) by French keyword (title, tags, table of contents, full text), series, subject, country, year, or Islamic (Hijri) month and year."
     },
     {
       "name": "list_periodicals",
@@ -163,7 +163,7 @@
     },
     {
       "name": "search_references",
-      "description": "Search multilingual academic references (journal articles, chapters, theses, books, reports) by title/abstract keyword, author, French metadata labels, country, language, and year; returns an abstract snippet."
+      "description": "Search multilingual academic references (journal articles, chapters, theses, books, reports) by keyword (title, abstract, tags), author, type, country, language and year; returns an abstract snippet."
     },
     {
       "name": "get_reference",
@@ -175,11 +175,11 @@
     },
     {
       "name": "search_documents",
-      "description": "Search the archival-documents subset (26 items: association reports, flyers, project documents, mostly Burkina Faso) with French keywords."
+      "description": "Search the small documents subset (association reports, minutes, flyers, decrees; mostly Burkina Faso) with French keywords."
     },
     {
       "name": "get_document",
-      "description": "Get full metadata, AI description, and OCR text for an archival document."
+      "description": "Get full metadata, AI description, and OCR text for a document."
     },
     {
       "name": "search_audiovisual",

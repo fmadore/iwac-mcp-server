@@ -181,6 +181,17 @@ test("research workbench counts, exact selection, normalization, provenance and 
     const bibtex = await call("explore_corpus", { mode: "bibtex", subset: "references", selection: { country: "Benin" } });
     assert.match(bibtex.export.content, /^@book\{iwac-references:302,/);
     assert.ok(!bibtex.export.content.includes("author = {Unknown}"));
+    // One selection has one snapshot, whatever form it is read or exported in.
+    for (const selection of [{ country: "Benin" }, { keyword: "islam" }]) {
+      const seen = new Set();
+      for (const mode of ["items", "manifest", "csl_json", "bibtex"]) {
+        const page = await client.callTool({ name: "explore_corpus", arguments: { mode, subset: "references", selection } });
+        const { export: file } = payload(page);
+        seen.add(page._meta["islam.zmo.de/provenance"].snapshot_id);
+        if (file) seen.add((file.manifest ?? JSON.parse(file.content)).provenance.snapshot_id);
+      }
+      assert.equal(seen.size, 1, JSON.stringify(selection));
+    }
     const second = await call("explore_corpus", { mode: "manifest", limit: 1, offset: 1 });
     const secondManifest = JSON.parse(second.export.content);
     assert.equal(secondManifest.provenance.snapshot_id, manifest.provenance.snapshot_id);

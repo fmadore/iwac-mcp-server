@@ -184,25 +184,36 @@ tools, the aggregates, `list_periodicals`, and `get_sentiment_distribution` also
 return MCP structured content (`outputSchema` + `structuredContent`), which the
 ChatGPT connector contract requires.
 
-The tool contract, as of v5.0.0:
+The tool contract:
 
 - **One keyword rule.** Every search and aggregate requires every word of a
   keyword, in any order, whatever its accents, case, apostrophe style or
   ligatures; a `"quoted phrase"` must occur as written, and
-  `keyword_mode: "literal"` keeps the single-substring match of earlier
-  releases. A one-word keyword is unchanged.
+  `keyword_mode: "literal"` matches the whole keyword as one substring. A
+  keyword reads the title, tags, AI abstracts, table of contents and public full
+  text of an item.
+- **Tags under any usual name.** A `subject` filter accepts the alternate names
+  of the authority index: `Tabaski` selects `Aïd al-Adha (Tabaski)`, an acronym
+  selects its association, and a `note` says which tag was used. Tags reach the
+  items whose full text is not public, so they are the fair basis for comparing
+  countries, newspapers and decades.
+- **Relevance first.** With a keyword, results come in order of relevance (tag,
+  title, abstract, then full text) and `order` says so; `sort` asks for the
+  newest or oldest first instead. No score is returned.
 - **Strict arguments.** An unknown argument name is an error, never an
   unfiltered search; strings are bounded at 2,000 characters.
 - **Coded errors.** Every error carries a stable `code` (`invalid_argument`,
   `not_found`, `unavailable`, `data_error`) beside its message.
 - **Self-explaining empty results.** A filtered list that matches nothing says
-  so (`hint`), and the article, publication and reference searches suggest close
-  stored `subject` and `newspaper` values (`did_you_mean`). Pages stop early at
+  so (`hint`), and the search tools suggest close stored tags, names and
+  newspapers (`did_you_mean`). Pages stop early at
   ~40,000 characters (`response_limited`, with an exact `next_offset`).
 - **Linked exports.** `explore_corpus` with `link: true` returns one
   `iwac://export/…` resource link holding a whole selection (up to 5,000 items)
   as a manifest, CSL-JSON or BibTeX file, instead of 50-item pages in the
   conversation.
+- **A guide any client can open.** `fetch` with `skill://iwac-mcp/SKILL.md`
+  returns the research guide, for the hosts that pass on tools but not resources.
 - **Compact provenance.** The model reads the snapshot id, revision, access mode
   and subsets; file identities stay in `_meta` and `iwac://datasets/{subset}`.
 - **Profiles.** `IWAC_TOOL_PROFILE=core|analysis|search` serves a smaller tool
@@ -248,7 +259,7 @@ in `imprecise_date_count` rather than plotted.
 The four full-text tools (`get_article`, `get_document`,
 `get_publication_fulltext` and `get_audiovisual`) optionally take a `keyword` to
 return ~2000-char excerpts around each match, so Claude reads just the relevant
-passages of a long article, archival document, periodical issue or transcription
+passages of a long article, document, periodical issue or transcription
 instead of the whole text. When the whole text is what you want, they serve it in
 25,000-character parts: each part says where the next one starts (`next_offset`),
 and passing that back as `offset` reads on to the end.
@@ -288,9 +299,9 @@ IWAC is a digital collection focused on Islam and Muslims in West Africa:
 - **1,200+ academic references**, most with abstracts
 - **1,800+ audiovisual items**: francophone web video from Burkina Faso, Togo
   and Benin (harvested from public channels, still growing, searchable by
-  channel and reachable through a watch URL), plus 47 deposited Nigerian
-  Hausa/Arabic recordings with files
-- **26 archival documents** and **30 fieldwork photographs**
+  channel and reachable through a watch URL), plus 47 deposited recordings, nearly
+  all Nigerian in Hausa or Arabic and most of them transcribed
+- **28 documents** of Islamic associations and **30 fieldwork photographs**
 
 ## Research workbench
 
@@ -380,7 +391,7 @@ Machine-readable metadata lives in [CITATION.cff](CITATION.cff) — GitHub's
 **Cite this repository** button (sidebar) renders it as APA or BibTeX with the
 current version filled in. In text:
 
-> Madore, F. (2026). *IWAC MCP Server* (Version 6.10.0) [Computer software].
+> Madore, F. (2026). *IWAC MCP Server* (Version 7.0.0) [Computer software].
 > Zenodo. https://doi.org/10.5281/zenodo.21805837
 
 ```bibtex
@@ -388,7 +399,7 @@ current version filled in. In text:
   author    = {Madore, Frédérick},
   title     = {{IWAC MCP Server}},
   year      = {2026},
-  version   = {6.10.0},
+  version   = {7.0.0},
   publisher = {Zenodo},
   doi       = {10.5281/zenodo.21805837},
   url       = {https://github.com/fmadore/iwac-mcp-server},

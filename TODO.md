@@ -397,6 +397,14 @@
     server answers the lunar tools with "no Hijri date columns in this dataset
     revision".
 
+### Index (7,397 rows)
+
+- [ ] **Add the names people type as alternate titles**, in Omeka. A `subject`
+  filter and `search_index` read `Titre alternatif`, so each name added there
+  works in every tool after the next upload. Found missing in December 2026:
+  the English names of themes (Eid al-Adha, Eid al-Fitr, sharia, Prophet's
+  birthday, brotherhood) and the spelling Ousmane dan Fodio.
+
 ### References (1,241 rows)
 
 - [ ] **Auto-tag `subject`** from title+abstract (only 37% tagged today),
@@ -465,10 +473,11 @@
   a framing axis alongside the Brief/Extended depth choice. See
   [#6](https://github.com/fmadore/iwac-mcp-server/issues/6).
 
-- [ ] **Enrich `research-domains.md` with actual IWAC frequency data**
-  Use `list_subjects` (408 subjects), `list_persons`, and `list_locations` to
-  replace manually curated search terms with data-grounded suggestions
-  including actual frequencies.
+- [x] **Ground `research-domains.md` in the data**: rewritten in December 2026
+  around the subject tags the index stores, theme by theme, with the French
+  terms no tag covers. It gives no frequencies, which would go stale:
+  `list_subjects` returns the current ones. `npm run test:live` fails when the
+  file names a tag the index no longer has.
 
 - [ ] **Clean up the stale copy in `anthropic-skills` (`anthropic-skills:iwac-mcp`)**
   — it predates v0.5 and drifts from `.agents/skills/iwac-mcp/`. Now that Claude

@@ -1,5 +1,6 @@
 import { ensureView, getById } from "../../db.js";
-import { config, type Subset } from "../../config.js";
+import type { Subset } from "../../config.js";
+import { NO_TEXT_REASON } from "../../coverage.js";
 import { colsFor } from "./fields.js";
 import { errorResult, textResult } from "./results.js";
 import { attachOcrOrExcerpts } from "./text.js";
@@ -27,8 +28,7 @@ export async function detailResult(
   // without a word.
   if (text && !String(row[text.key] ?? "").trim()) {
     row.note =
-      `No ${text.key} for this item in this dataset` +
-      (config.privateDataset ? "" : " (the public dataset carries text only where the source is public on islam.zmo.de)") +
+      `No ${text.key} for this item in this dataset${NO_TEXT_REASON}` +
       `${text.keyword ? "; the keyword was not looked for" : ""}. Cite its metadata and description, or open its url.`;
   }
   if (text) {

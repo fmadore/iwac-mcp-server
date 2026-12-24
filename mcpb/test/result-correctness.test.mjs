@@ -72,6 +72,9 @@ test("shares divide by the same country, outlet and dates, not by the theme", as
     });
     assert.deepEqual(scoped.distribution, { 1995: 1 });
     assert.deepEqual(scoped.denominators, { all: { 1995: 1, 2001: 1 } });
+    // A year with items and no match is a true 0, not a gap.
+    assert.deepEqual(scoped.share_percent, { all: { 1995: 100, 2001: 0 } });
+    assert.equal((await call(client, "get_temporal_distribution", { country: "Benin" })).share_percent, undefined);
     assert.equal(scoped.denominator_filters.country, "Benin");
     assert.equal(scoped.denominator_filters.subject, undefined);
     const outlet = await call(client, "get_temporal_distribution", { newspaper: "La Nation", normalize_by: "scope" });
@@ -93,6 +96,29 @@ test("shares divide by the same country, outlet and dates, not by the theme", as
     assert.equal(all.denominators.all[2019], 1);
     assert.equal(searchable.denominators.all[2019], undefined, "an article without text is not searchable");
     assert.equal(searchable.distribution[2019], undefined);
+  });
+});
+
+test("the note on summed counts gives them, and only where they exceed the items", async () => {
+  await withEditedFixtures({
+    articles: (conn) => conn.run(`UPDATE edited SET spatial = split_part(spatial, '|', 1), author = split_part(author, '|', 1)`),
+  }, async (client) => {
+    const field = async (args) => await call(client, "get_field_distribution", args);
+    const tags = await field({ field: "subject" });
+    const counted = tags.values.reduce((sum, v) => sum + v.count, 0);
+    assert.ok(counted > tags.items_with_value);
+    assert.ok(tags.note.includes(`sum to ${counted}, over ${tags.items_with_value} items`), tags.note);
+    // The first values only: the sum still covers all of them.
+    assert.ok((await field({ field: "subject", top_n: 1 })).note.includes(`sum to ${counted}, over`));
+    assert.doesNotMatch((await field({ field: "author" })).note ?? "", /sum to/);
+    assert.doesNotMatch((await call(client, "get_place_distribution", {})).note, /sum to/);
+  });
+  await withEditedFixtures({
+    articles: (conn) => conn.run(`UPDATE edited SET spatial = 'Cotonou|Parakou' WHERE "o:id" = '101'`),
+  }, async (client) => {
+    const places = await call(client, "get_place_distribution", {});
+    const counted = [...places.places, ...(places.ungeocoded ?? [])].reduce((sum, p) => sum + p.count, 0);
+    assert.ok(places.note.includes(`counts of all places sum to ${counted}, over ${places.items_with_place} items`), places.note);
   });
 });
 
@@ -258,13 +284,17 @@ test("an id is not declared absent while a category could not be loaded", async 
 
 // The token gate's stress fixtures have too few distinct months and tags to
 // reach these answers' worst case, which is set by the corpus, not by a limit.
+// One outlet appears every month, as a daily does. Two series of 540 months are
+// what the real press gives (1,073 cells in December 2026): with their
+// denominators they leave no room for a third set, the percentages.
 test("grouped answers stay under the response ceiling on a wide corpus", async () => {
   const { encode } = await import("gpt-tokenizer/encoding/o200k_base");
   const tokens = (r) => encode(r.content.map((c) => c.text ?? "").join("")).length;
   await withEditedFixtures({
     articles: (conn) => conn.run(`INSERT INTO edited ("o:id", title, newspaper, country, pub_date, subject, embedding_OCR)
-      SELECT CAST(10000 + i AS VARCHAR), 'article', 'Journal ' || (i % 60), 'Benin',
-             (1961 + (i // 60) % 60) || '-' || lpad(CAST(1 + i % 12 AS VARCHAR), 2, '0') || '-01',
+      SELECT CAST(10000 + i AS VARCHAR), 'article',
+             CASE WHEN i % 60 < 12 THEN 'Quotidien' ELSE 'Journal ' || (i % 60) END, 'Benin',
+             (1961 + (i // 60) % 45) || '-' || lpad(CAST(1 + i % 12 AS VARCHAR), 2, '0') || '-01',
              'Thème commun|Sujet rare ' || i, [1, i::FLOAT / 5000, 0, 0]
       FROM range(5000) t(i)`),
   }, async (client) => {
@@ -278,9 +308,11 @@ test("grouped answers stay under the response ceiling on a wide corpus", async (
       assert.ok(p.note.includes('"(other groups)"'), "the note must name the group as the answer does");
       assert.equal(sum(p.distribution_by_group), p.dated_count);
       assert.match(p.note, /table and CSV have them all/);
+      assert.equal(p.share_percent, undefined);
+      assert.equal(p.note.includes("without percentages"), Boolean(normalize_by));
       assert.doesNotMatch(result._meta["islam.zmo.de/viewData"].note, /To fit one answer/);
       const chart = result._meta["islam.zmo.de/viewData"].distribution_by_group;
-      assert.equal(Object.keys(chart).length, 66);
+      assert.equal(Object.keys(chart).length, 55);
       assert.equal(sum(chart), p.dated_count);
     }
     const map = await client.callTool({ name: "get_semantic_map", arguments: { color_by: "subject", limit: 2000 } });

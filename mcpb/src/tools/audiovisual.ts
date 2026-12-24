@@ -8,15 +8,19 @@ import {
   detailResult,
   equalsFilterIfExists,
   errorResult,
+  itemId,
   allTermsFilter,
   likeFilterIfExists,
   MEDIUM_VALUES,
   pipeValueFilterIfExists,
   pubDateOrder,
+  rankedKeyword,
+  searchOrder,
+  sortParam,
   resolveLimit,
   runListQuery,
   SOURCE_TYPE_VALUES,
-  TEXT_COLS,
+  subjectFilter,
   textOffsetParam,
   textResult,
   toolMeta,
@@ -31,10 +35,14 @@ export function registerAudiovisualTools(server: Server): void {
     {
       ...toolMeta("Search audiovisual materials"),
       description:
-        "Search audiovisual materials by keyword and metadata: francophone web video from Burkina Faso, Togo and Benin (TV reports, association and campus recordings), plus deposited Nigerian Hausa/Arabic recordings. Keyword matches title, creator, publisher, subject, spatial, language, source, the item's own description (the richest text most of these items have) and its transcription where one exists. Each row says which population it is from (`source_type`) and carries either `external_url` (a video to watch) or `media_url` (a file), never both.",
+        "Search audiovisual materials: francophone web video from Burkina Faso, Togo and Benin (TV reports, association " +
+        "and campus recordings), plus deposited Nigerian Hausa/Arabic recordings. `keyword` matches title, creator, " +
+        "publisher, places, the item's description (the richest text most items have) and its transcription where one " +
+        "exists (`has_transcription`). Web videos carry `external_url` (where to watch); the deposited discs " +
+        "(`source_type`) are mostly not online, but nearly all are transcribed.",
       inputSchema: z.strictObject({
         keyword: z.string().optional().describe('Every word must occur across the title/metadata fields; "quote" a phrase'),
-        country: countryParam({ nigeria: true, note: "Burkina Faso, Togo, Benin and Nigeria only — no Niger or Ivorian items" }),
+        country: countryParam({ nigeria: true, note: "No Niger or Ivorian items" }),
         language: z.string().optional().describe("Exact language value, e.g. Français | Haoussa | Arabe | Anglais | Mooré"),
         medium: z.string().optional().describe("Exact carrier medium: Vidéo sur le web | DVD | CD (validated, accents optional)"),
         // The channel/broadcaster facet. Substring, not exact: the stored values
@@ -49,8 +57,9 @@ export function registerAudiovisualTools(server: Server): void {
         source_type: z
           .string()
           .optional()
-          .describe("youtube (harvested web video, the large majority) | deposited (recordings with a file, 47)"),
-        subject: z.string().optional().describe("Exact subject tag — only ~27 rows carry one, so prefer publisher/keyword"),
+          .describe("youtube (harvested web video, the large majority) | deposited (Nigerian discs, 47)"),
+        subject: z.string().optional().describe("Subject tag. Under 2% of items carry one: prefer publisher or keyword"),
+        sort: sortParam(),
         limit: z.number().int().optional().describe("Default 20, max 50"),
         offset: z.number().int().optional(),
       }),
@@ -70,26 +79,26 @@ export function registerAudiovisualTools(server: Server): void {
       const where: string[] = [];
       const params: Bindable[] = [];
 
-      const keywordError = allTermsFilter(schema, where, params, TEXT_COLS.audiovisual, args.keyword);
+      const keywordError = allTermsFilter("audiovisual", schema, where, params, args.keyword);
       if (keywordError) return errorResult({ error: keywordError });
       pipeValueFilterIfExists(schema, where, params, "country", country.canonical);
       pipeValueFilterIfExists(schema, where, params, "language", args.language);
-      pipeValueFilterIfExists(schema, where, params, "subject", args.subject);
+      const tagNote = await subjectFilter("audiovisual", schema, where, params, args.subject);
       likeFilterIfExists(schema, where, params, "publisher", args.publisher);
       equalsFilterIfExists(schema, where, params, "medium", medium.canonical);
       equalsFilterIfExists(schema, where, params, "source_type", sourceType.canonical);
 
-      return textResult(
-        await runListQuery({
-          subset: "audiovisual",
-          where,
-          params,
-          cols: colsFor("audiovisual", schema, "summary"),
-          orderBy: pubDateOrder(schema),
-          limit,
-          offset,
-        }),
-      );
+      const env = await runListQuery({
+        subset: "audiovisual",
+        where,
+        params,
+        cols: colsFor("audiovisual", schema, "summary"),
+        order: searchOrder("audiovisual", schema, args.sort, await rankedKeyword("audiovisual", args.keyword)),
+        limit,
+        offset,
+      });
+      if (tagNote) env.note = tagNote;
+      return textResult(env);
     },
   );
 
@@ -101,7 +110,7 @@ export function registerAudiovisualTools(server: Server): void {
       description:
         "List audiovisual materials, newest first (francophone web video from Burkina Faso, Togo and Benin; deposited Nigerian Hausa/Arabic recordings). Filter by country, publishing channel or `source_type`.",
       inputSchema: z.strictObject({
-        country: countryParam({ nigeria: true, note: "Burkina Faso, Togo, Benin and Nigeria only — no Niger or Ivorian items" }),
+        country: countryParam({ nigeria: true, note: "No Niger or Ivorian items" }),
         publisher: z
           .string()
           .optional()
@@ -111,7 +120,7 @@ export function registerAudiovisualTools(server: Server): void {
         source_type: z
           .string()
           .optional()
-          .describe("youtube (harvested web video, the large majority) | deposited (recordings with a file, 47)"),
+          .describe("youtube (harvested web video, the large majority) | deposited (Nigerian discs, 47)"),
         limit: z.number().int().optional().describe("Default 20, max 50"),
         offset: z.number().int().optional(),
       }),
@@ -136,7 +145,7 @@ export function registerAudiovisualTools(server: Server): void {
           where,
           params,
           cols: colsFor("audiovisual", schema, "summary"),
-          orderBy: pubDateOrder(schema),
+          order: pubDateOrder(schema),
           limit,
           offset,
         }),
@@ -150,12 +159,12 @@ export function registerAudiovisualTools(server: Server): void {
     {
       ...toolMeta("Get audiovisual details"),
       description:
-        "Get one audiovisual record by id: full description and transcription (where one exists), creator/publishing channel, duration, medium, subjects, places, language, rights, source, and three distinct links: `url` (the IWAC page, the one to cite), `external_url` (where a harvested video plays) and `media_url` (a deposited file). `source_type` says which to expect. A long transcription comes in 25k-char parts (follow `next_offset`); `keyword` returns excerpts instead.",
+        "Get one audiovisual record by id: full description and transcription (where one exists), creator/publishing channel, duration, medium, subjects, places, language, rights, source, and its links: `url` (the IWAC page, the one to cite), `external_url` (where a video plays), `media_url` (a file, rare). A long transcription comes in 25k-char parts (follow `next_offset`); `keyword` returns excerpts instead.",
       // No context_chars/max_excerpts: the excerpt window keeps get_document's
       // defaults. `offset` is not optional in the same way: without it, a
       // transcription past 25k characters cannot be read whole at all.
       inputSchema: z.strictObject({
-        audiovisual_id: z.number().int(),
+        audiovisual_id: itemId("audiovisual"),
         keyword: z.string().optional(),
         offset: textOffsetParam(),
       }),

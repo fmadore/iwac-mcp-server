@@ -72,8 +72,8 @@ export const SENTIMENT_MODELS: SentimentModel[] = [
     // declining only where Islam is absent.
     caveat:
       "Scores 12,098 articles where four other models score 12,298. The 200-article gap is deliberate (retired " +
-      "after four attempts each), and concentrates on articles peripheral to Islam — 6.2% of `Marginal` " +
-      "articles are unscored against ~1% of `Central` ones — so any base restricted to articles all models " +
+      "after four attempts each), and concentrates on articles peripheral to Islam (6.2% of `Marginal` " +
+      "articles are unscored against ~1% of `Central` ones), so any base restricted to articles all models " +
       "scored leans slightly toward material where Islam is central.",
   },
   // The sixth member (2026-10-27), and the first whose coverage gap runs the
@@ -107,7 +107,7 @@ export const RETIRED_SENTIMENT_MODELS: Record<string, string> = {
   "ministral-14b-2512": "generation 1, dropped from this server",
   gemini:
     "the Gemini slot scored the corpus in generation 1 only; generation 2's Google-family member is " +
-    "gemma-4-31b-it, a different model line — ask for it by name (or use the shorthand 'google')",
+    "gemma-4-31b-it, a different model line: ask for it by name (or use the shorthand 'google')",
   ministral: "Ministral 14B is generation 1; Mistral Small 2603 is a different model, ask for it by name",
 };
 

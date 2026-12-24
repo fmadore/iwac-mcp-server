@@ -176,6 +176,11 @@ export function skillsExtensions(): SkillsExtension[] {
   return skills ? [skills] : [];
 }
 
+/** Every skill file's URI, for a client that asked for one that does not exist. */
+export function skillUris(): string[] {
+  return skills ? Object.keys(EMBEDDED?.files ?? {}).map((path) => `${BASE}${path}`) : [];
+}
+
 /** One skill file as MCP resource contents, keyed `<skill>/<path>` like the
  * embedded record (`iwac-mcp/SKILL.md`). The prompts embed these, so a host that
  * neither speaks the skills extension nor reads resources still receives the

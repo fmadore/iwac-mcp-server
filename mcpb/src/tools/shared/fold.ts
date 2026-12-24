@@ -33,6 +33,21 @@ export function foldSql(expr: string): string {
   );
 }
 
+/** SQL: the text a substring is looked for in (case and accents removed; the
+ * spelling variants are left to the pattern, see substringMatch). */
+export const foldTextSql = (expr: string): string => `strip_accents(lower(${expr}))`;
+
+/** What a word borders on, in lowercase text: not a digit or a Latin letter,
+ * with or without an accent. RE2's \\b knows no accented letter, and \\p{L}
+ * takes 3.5 ms to compile against 0.2, once per term and column. */
+const BORDER = "[^a-z0-9ß-öø-ʯ]";
+
+/** `term` where a word starts with it, over folded text: "mosquée" also finds "Mosquées". */
+export const wordStartPattern = (term: string): string => `(?:^|${BORDER})${termPattern(term)}`;
+
+/** `term` as whole words, over folded text: "aid" is in "Aïd el-Fitr", not in "Aide". */
+export const wholeWordPattern = (term: string): string => `${wordStartPattern(term)}(?:$|${BORDER})`;
+
 /** What substringMatch must turn into a regular expression: a LIKE pattern
  * cannot say "either of these spellings" without also accepting others. */
 const HAS_VARIANTS = new RegExp(`[${APOSTROPHES}œæ]|oe|ae`, "i");
@@ -80,16 +95,19 @@ export function escapeLike(s: string): string {
  * LIKE; over the 16,715 articles' OCR the two cost the same (~0.85 s), where
  * folding the apostrophes of every row costs half as much again.
  */
-export function substringMatch(term: string): { sql: (colExpr: string) => string; param: string } {
-  if (!HAS_VARIANTS.test(term)) {
-    return {
-      sql: (col) => `strip_accents(lower(${col})) LIKE strip_accents(lower(?)) ESCAPE '\\'`,
-      param: `%${escapeLike(term)}%`,
-    };
-  }
+export function substringMatch(term: string): {
+  sql: (colExpr: string) => string;
+  /** The same predicate over a column that already went through foldTextSql. */
+  folded: (foldedExpr: string) => string;
+  param: string;
+} {
+  const variants = HAS_VARIANTS.test(term);
+  const folded = (text: string) =>
+    variants ? `regexp_matches(${text}, ${foldTextSql("?")})` : `${text} LIKE ${foldTextSql("?")} ESCAPE '\\'`;
   return {
-    sql: (col) => `regexp_matches(strip_accents(lower(${col})), strip_accents(lower(?)))`,
-    param: termPattern(term),
+    sql: (col) => folded(foldTextSql(col)),
+    folded,
+    param: variants ? termPattern(term) : `%${escapeLike(term)}%`,
   };
 }
 

@@ -4,8 +4,8 @@ The [Islam West Africa Collection (IWAC)](https://islam.zmo.de/westafrica/) is
 available as a **Model Context Protocol (MCP) server** — a read-only research
 interface that lets an AI assistant search and analyse the collection directly:
 ~16,700 newspaper articles, 1,500 Islamic publications, 7,400 authority records
-(persons, places, organisations, events, subjects), 860+ academic references,
-plus archival documents, audiovisual recordings and fieldwork photographs from
+(persons, places, organisations, events, subjects), 1,240 academic references,
+plus documents, audiovisual recordings and fieldwork photographs from
 Benin, Burkina Faso, Côte d'Ivoire, Niger, Nigeria, and Togo.
 
 There are three ways to connect, depending on which assistant you use:
@@ -109,10 +109,12 @@ If your client or workspace does not have Skills over MCP enabled yet, download
 `iwac-mcp-skill.zip` from the same release, then in Claude Desktop open
 **Customize → Skills → + → Create skill → Upload a skill** and select the zip.
 
-The server also lists `skill://iwac-mcp/SKILL.md` and its four
+The server also lists `skill://iwac-mcp/SKILL.md` and its
 `skill://iwac-mcp/references/…` files in ordinary `resources/list`, each with a
 title and short summary, so clients without the Skills extension can still read
-them via `resources/read`. Nothing is loaded until requested.
+them via `resources/read`. An assistant that receives only the tools, as with a
+connector in Claude Desktop, opens the same files with `fetch`. Nothing is loaded
+until requested.
 
 </details>
 

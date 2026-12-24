@@ -73,7 +73,7 @@ export async function markAndRedrawChecks({ fail, dom, rootEl, elements, outboun
     await renderPayload({ ...share, normalize_by: "searchable" });
     if (elements.get("act-searchable")) fail("the active denominator is still offered");
     const call = await press("act-scope");
-    if (call && call.params.arguments.normalize_by !== "scope") fail("archived scope asked for another denominator");
+    if (call && call.params.arguments.normalize_by !== "scope") fail("the collection share asked for another denominator");
     if (call) await answer(call, BASE);
   }
 

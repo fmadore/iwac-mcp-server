@@ -187,6 +187,7 @@ Environment variables (all transports unless noted):
 | `IWAC_PRIVATE_DATASET` | `false` | Read the private full mirror instead of the public dataset (needs `IWAC_HF_TOKEN` or `HF_TOKEN`) |
 | `IWAC_ALLOW_PRIVATE_HTTP` | `false` | HTTP mode only: permit serving the private mirror; without it, HTTP mode refuses to start in private mode |
 | `IWAC_DUCKDB_MEMORY_LIMIT` | DuckDB default (80% of RAM) | Cap on DuckDB's memory, such as `1GB` or `512MiB`; anything else is ignored with a warning. Queries past it spill to `<IWAC_CACHE_DIR>/duckdb-tmp`. Set it in a memory-capped container, where DuckDB sees the host's RAM |
+| `IWAC_TEXT_CACHE` | `true` | Keep an accent-folded copy of the searchable article and periodical text in memory (about 185 MB in December 2026), so a keyword search takes a fraction of a second instead of several seconds. Built by the first keyword search and released after 15 idle minutes; in HTTP mode built at start-up and kept. `false` reads the files for every search, with the same results |
 | `IWAC_DUCKDB_THREADS` | DuckDB default (one per core) | DuckDB worker threads (a positive integer). Set it in a CPU-capped container, where DuckDB sees the host's cores |
 | `IWAC_OPENTELEMETRY` | `false` | Record an MCP span and a duration metric per request through OpenTelemetry. Does nothing until an OpenTelemetry SDK is registered in the process (see below) |
 

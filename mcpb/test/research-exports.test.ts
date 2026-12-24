@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { bibliography, citationItem, citationProjection, researchExport } from "../src/tools/researchExports.js";
 import { concordanceContexts } from "../src/tools/research/concordance.js";
 import { comparisonTimeline } from "../src/tools/research/comparison.js";
+import type { Row } from "../src/db.js";
 import { at } from "./_must.js";
 
 test("citation exports preserve known metadata without inferring missing names, dates or degree types", () => {
@@ -20,15 +21,18 @@ test("citation exports preserve known metadata without inferring missing names, 
   assert.equal(unknown.author, undefined);
   assert.equal(unknown.issued, undefined);
   assert.equal(unknown.note, "Stored date: 2024-02-31");
-  const thesis = bibliography([citationItem("references", { id: "references:3", type: "Mémoire" })]);
-  assert.ok(thesis.startsWith("@misc{"), "a stored thesis label does not establish a doctoral degree");
-  // #69: the data's labels are qualified ("Thèse de doctorat", 45 rows;
-  // "Mémoire de maitrise", 64), so exact-label matching left all 114 theses
-  // as CSL `document`. CSL `thesis` asserts no degree; genre keeps the label.
-  for (const label of ["Thèse de doctorat", "Mémoire de maitrise", "Mémoire de licence", "Thèse"]) {
+  // #69: the data's labels are qualified ("Thèse de doctorat", "Mémoire de
+  // maitrise"), so exact-label matching left every thesis as CSL `document`.
+  // CSL `thesis` asserts no degree; genre keeps the label. BibTeX does name the
+  // degree: every thesis used to be `misc`, where styles print no university, so
+  // a label that states the degree now selects its entry type, and only that.
+  for (const [label, entry] of [
+    ["Thèse de doctorat", "phdthesis"], ["Mémoire de maitrise", "mastersthesis"], ["Mémoire de licence", "mastersthesis"],
+    ["Thèse", "misc"], ["Mémoire", "misc"],
+  ] as const) {
     const item = citationItem("references", { id: "references:5", type: label });
     assert.deepEqual([item.type, item.genre], ["thesis", label], label);
-    assert.ok(bibliography([item]).startsWith("@misc{"), `${label} stays @misc in BibTeX`);
+    assert.ok(bibliography([item]).startsWith(`@${entry}{`), `${label} is @${entry} in BibTeX`);
   }
   assert.equal(citationItem("references", { id: "references:6", type: "Thésaurus" }).type, "document");
   for (const [label, type] of [
@@ -36,6 +40,76 @@ test("citation exports preserve known metadata without inferring missing names, 
     ["Article d'encyclopédie", "entry-encyclopedia"], ["Article de blog", "post-weblog"], ["Working paper", "report"],
   ]) assert.equal(citationItem("references", { id: "references:7", type: label }).type, type, label);
   assert.deepEqual(citationItem("articles", { id: "articles:4", date: "2024-02" }).issued, { "date-parts": [[2024, 2]] });
+});
+
+// December 2026: `publisher` holds the journal on articles and reviews and the
+// site on blog posts, so all 485 of them were exported without a journal.
+test("a citation says where the work appeared, by what the dataset's fields mean for its type", () => {
+  const cite = (row: Row) => citationItem("references", { id: "references:1", ...row });
+  const article = cite({
+    type: "Article de revue", title: "La Tijaniyya", publisher: "Islam et sociétés au sud du Sahara", volume: "12",
+    issue: "206|207", page_start: "111", page_end: "130", language: "Français",
+  });
+  assert.equal(article["container-title"], "Islam et sociétés au sud du Sahara");
+  assert.equal(article.publisher, undefined, "a journal is not its article's publisher");
+  assert.deepEqual([article.issue, article.page, article.language], ["206-207", "111-130", "fr"]);
+  const bib = bibliography([article]);
+  for (const field of ["journal = {Islam et sociétés au sud du Sahara}", "number = {206-207}", "pages = {111--130}"])
+    assert.ok(bib.includes(field), `${field} in ${bib}`);
+  assert.equal(cite({ type: "Article de revue", issue: "2|7" }).issue, "2, 7", "not every pair is one double issue");
+  assert.equal(cite({ type: "Article de revue", page_start: "9", page_end: "9" }).page, "9", "one page is not a range");
+
+  const review = cite({ type: "Compte rendu de livre", publisher: "African Affairs", review_of: "Commerce caravanier" });
+  assert.deepEqual([review["container-title"], review["reviewed-title"]], ["African Affairs", "Commerce caravanier"]);
+  assert.ok(bibliography([review]).startsWith("@article{"));
+  const blog = cite({ type: "Article de blog", publisher: "The Conversation" });
+  assert.equal(blog["container-title"], "The Conversation");
+  assert.match(bibliography([blog]), /^@misc\{[\s\S]*howpublished = \{The Conversation\}/);
+
+  // Supervisors sit in `editor` on theses; the university in `publisher`.
+  const thesis = cite({
+    type: "Mémoire de licence", editor: "Hamidou Diallo", publisher: "Université de Ouagadougou", provenance: "Ouagadougou", nb_pages: "112",
+  });
+  assert.equal(thesis.editor, undefined);
+  assert.deepEqual([thesis.publisher, thesis["publisher-place"], thesis["number-of-pages"]], ["Université de Ouagadougou", "Ouagadougou", "112"]);
+  const degree = bibliography([thesis]);
+  for (const field of ["school = {Université de Ouagadougou}", "address = {Ouagadougou}", "type = {Mémoire de licence}"])
+    assert.ok(degree.includes(field), `${field} in ${degree}`);
+
+  const entry = cite({ type: "Article d'encyclopédie", book_title: "Encyclopaedia of Islam, THREE", publisher: "Brill", editor: "Kate Fleet" });
+  assert.match(bibliography([entry]), /^@incollection\{[\s\S]*booktitle = \{Encyclopaedia of Islam, THREE\}/);
+  assert.deepEqual(entry.editor, [{ literal: "Kate Fleet" }]);
+  const talk = cite({ type: "Communication scientifique", is_part_of: "ZMO Open Day", provenance: "Berlin" });
+  assert.deepEqual([talk["container-title"], talk["event-title"], talk["event-place"]], [undefined, "ZMO Open Day", "Berlin"]);
+  const paper = cite({ type: "Working paper", issue: "184", publisher: "Institut für Ethnologie" });
+  assert.deepEqual([paper.type, paper.number, paper.issue, paper.genre], ["report", "184", undefined, "Working paper"]);
+
+  assert.equal(cite({ book_title: "L'Afrique des religions", chapter: "1" }).type, "chapter", "an untyped part of a book");
+
+  assert.equal(cite({ title: "Séromon | Imam Yaya" }).title, "Séromon | Imam Yaya", "a spaced bar is the title's own punctuation");
+  // Several values never reach a reference list as "A|B".
+  const several = cite({
+    type: "Livre", title: "Containing Militancy|Contenir l'insurrection", publisher: "Karthala|Presses de l'Université de Lomé",
+    provenance: "Lomé|Paris", language: "Anglais|Français",
+  });
+  assert.deepEqual(
+    [several.title, several.publisher, several["publisher-place"], several.language],
+    ["Containing Militancy / Contenir l'insurrection", "Karthala; Presses de l'Université de Lomé", "Lomé; Paris", undefined],
+  );
+});
+
+test("a name is split only where the authority index records the family name", () => {
+  const families = new Map([["yao herve kingbewe", "Kingbêwé"], ["coulibaly kassoum", "Coulibaly"], ["mariam tikada", "Chikada"], ["emeri j. van donzel", "van Donzel"]]);
+  const item = citationItem("references", {
+    id: "references:1", author: "Yao Hervé Kingbêwé|Coulibaly Kassoum|Mariam Tikada|Human Rights Watch|A. T.", editor: "Emeri J. van Donzel",
+  }, families);
+  assert.deepEqual(item.author, [
+    { family: "Kingbêwé", given: "Yao Hervé" }, { family: "Coulibaly", given: "Kassoum" },
+    { literal: "Mariam Tikada" }, { literal: "Human Rights Watch" }, { literal: "A. T." },
+  ]);
+  const bib = bibliography([item]);
+  assert.ok(bib.includes("author = {Kingbêwé, Yao Hervé and Coulibaly, Kassoum and {Mariam Tikada} and {Human Rights Watch} and {A. T.}}"), bib);
+  assert.ok(bib.includes("editor = {van Donzel, Emeri J.}"), bib);
 });
 
 test("BibTeX preserves literal names and escapes metadata with hostile syntax", () => {
