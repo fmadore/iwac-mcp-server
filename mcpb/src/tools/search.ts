@@ -11,9 +11,12 @@
 // remain available for filtered queries.
 import { z } from "zod";
 import { ensureView, getById, q, query, viewName, type Bindable } from "../db.js";
-import { ALL_SUBSETS, type Subset } from "../config.js";
+import { ALL_SUBSETS, config, type Subset } from "../config.js";
+import { NO_TEXT_REASON } from "../coverage.js";
 import { isDatasetAccessError } from "../hf.js";
 import { itemAt } from "../checked.js";
+import { allowedTools } from "../toolProfiles.js";
+import { skillFile, skillUris } from "./skills.js";
 import {
   canonicalUrl,
   canonicalUrlSql,
@@ -25,16 +28,20 @@ import {
   FAST_TEXT_COLS,
   HAS_HEAVY_TEXT,
   isIwacItemUrl,
+  keywordFilter,
   keywordTerms,
   limitWarning,
   MAX_KEYWORD_TERMS,
   pageText,
   parseItemRef,
+  prepareFoldedText,
+  type RankedKeyword,
   resolveBareId,
   resolveIdentifier,
   resolveLimit,
+  searchOrder,
   structuredResult,
-  substringMatch,
+  tagNamed,
   TEXT_COLS,
   TITLE_COL,
   toolMeta,
@@ -70,30 +77,23 @@ export function tokenize(queryStr: string): string[] {
 }
 
 /**
- * Build an accent/case-insensitive predicate requiring EVERY query token to
- * appear in at least one of `cols` (tokens AND-ed, columns OR-ed), pushing the
- * bind params in lockstep. This is the crucial difference from the single-value
- * `keyword` filters: a multi-word query like "pèlerinage Mecque" matches items
- * that contain both words anywhere, rather than the literal phrase (which would
- * silently return nothing). Returns false when no usable column/token remains.
+ * The keyword rule of every other tool (D7) over the columns one pass reads:
+ * EVERY query token must appear in at least one of `cols`, so a multi-word
+ * query like "pèlerinage Mecque" matches items that contain both words
+ * anywhere. Returns false when no usable column or token remains.
  * Exported for unit tests (pure: only appends to the passed arrays).
  */
 export function tokenizedWhere(
+  subset: Subset,
   schema: Set<string>,
   cols: string[],
   queryStr: string,
   where: string[],
   params: Bindable[],
 ): boolean {
-  const present = cols.filter((c) => schema.has(c));
-  if (!present.length) return false;
   const tokens = tokenize(queryStr);
-  if (!tokens.length) return false;
-  for (const token of tokens) {
-    const match = substringMatch(token);
-    where.push(`(${present.map((c) => match.sql(q(c))).join(" OR ")})`);
-    for (let i = 0; i < present.length; i++) params.push(match.param);
-  }
+  if (!tokens.length || !cols.some((c) => schema.has(c))) return false;
+  for (const token of tokens) keywordFilter(subset, schema, where, params, token, cols);
   return true;
 }
 
@@ -112,28 +112,29 @@ interface SubsetHits {
   searchable: boolean;
 }
 
-async function searchSubset(subset: Subset, queryStr: string, limit: number, cols: string[]): Promise<SubsetHits> {
+async function searchSubset(
+  subset: Subset,
+  queryStr: string,
+  keyword: Promise<RankedKeyword>,
+  limit: number,
+  fullText: boolean,
+): Promise<SubsetHits> {
   const schema = await ensureView(subset);
+  if (fullText) await prepareFoldedText(subset);
   const titleCol = TITLE_COL[subset];
   if (!schema.has("o:id") || !schema.has(titleCol)) return { hits: [], searchable: false };
 
   const where: string[] = [];
   const params: Bindable[] = [];
-  if (!tokenizedWhere(schema, cols, queryStr, where, params)) return { hits: [], searchable: false };
-
-  // Rank: most-referenced authority entries first, otherwise newest first. The
-  // id breaks ties, so a query returns the same items every time it is run.
-  const orderBy = schema.has("frequency")
-    ? `ORDER BY frequency DESC NULLS LAST, "o:id"`
-    : schema.has("pub_date")
-      ? `ORDER BY pub_date DESC NULLS LAST, "o:id"`
-      : `ORDER BY "o:id"`;
+  const cols = (fullText ? TEXT_COLS : FAST_TEXT_COLS)[subset];
+  if (!tokenizedWhere(subset, schema, cols, queryStr, where, params)) return { hits: [], searchable: false };
+  const order = searchOrder(subset, schema, undefined, { ...(await keyword), fullText });
   // The canonical page is derived from `identifier` and `o:id`, never read
   // from `iwac_url` (see shared/urls.ts).
   const rows = await query(
     `SELECT CAST("o:id" AS VARCHAR) AS id, ${q(titleCol)} AS title, ${canonicalUrlSql(schema)} AS url ` +
-      `FROM ${viewName(subset)} WHERE ${where.join(" AND ")} ${orderBy} LIMIT ${limit}`,
-    params,
+      `FROM ${viewName(subset)} WHERE ${where.join(" AND ")} ${order.sql} LIMIT ${limit}`,
+    [...params, ...order.params],
   );
   const hits = rows.map((r) => {
     const localId = String(r.id);
@@ -227,74 +228,44 @@ export function interleave(lists: Hit[][], limit: number): Hit[] {
 }
 
 /**
- * Human-readable names for the dataset columns `search` matches on. Only the
- * ones that need renaming for a reader; anything absent falls through to the raw
- * column name, so a new entry in TEXT_COLS degrades to something readable rather
- * than silently vanishing from the ranking note.
+ * How `search` orders its results, returned with every answer so a reader can
+ * judge the list by it. The columns of each subset are in iwac://datasets/{subset}.
  */
-const COL_LABELS: Record<string, string> = {
-  Titre: "title",
-  "Titre alternatif": "alternate names",
-  Description: "description",
-  OCR: "OCR",
-  descriptionAI: "AI description",
-  tableOfContents: "table of contents",
-  spatial: "places",
-};
-
-/**
- * Per-subset label overrides, for columns the tool descriptions name differently
- * depending on the subset: `descriptionAI` is the "AI abstract" on articles
- * (see search_articles / get_article) but the "AI description" everywhere else.
- */
-const SUBSET_COL_LABELS: Partial<Record<Subset, Record<string, string>>> = {
-  articles: { descriptionAI: "AI abstract" },
-};
-
-/**
- * Honest description of how `search` orders results — there is no relevance
- * score, so we document the actual mechanics (which fields are matched, the
- * round-robin interleave, the per-category tiebreak) rather than inventing one.
- * Returned as the response's `ranking` field so scholarly users can judge the order.
- *
- * The matched-field list is DERIVED from TEXT_COLS rather than restated in
- * prose: the hand-written version had drifted (it claimed audiovisual matched
- * only the AI description, omitting the six metadata columns that actually
- * match, and omitted the index's alternate names — the columns that make
- * "Dahomey" find "Bénin"). Adding a column to TEXT_COLS now updates this note.
- */
-const label = (s: Subset, c: string) => SUBSET_COL_LABELS[s]?.[c] ?? COL_LABELS[c] ?? c;
-
-/** Columns matched in the fast first pass, per subset (title always included). */
-const FAST_FIELDS = SEARCH_SUBSETS.map(
-  (s) =>
-    `${s}: title${FAST_TEXT_COLS[s]
-      .filter((c) => c !== TITLE_COL[s])
-      .map((c) => ` + ${label(s, c)}`)
-      .join("")}`,
-).join("; ");
-
-/** Columns added only by the deep pass (the `heavy` full-text blobs). */
-const DEEP_FIELDS = SEARCH_SUBSETS.filter((s) => HAS_HEAVY_TEXT[s])
-  .map(
-    (s) =>
-      `${s}: ${TEXT_COLS[s]
-        .filter((c) => !FAST_TEXT_COLS[s].includes(c))
-        .map((c) => label(s, c))
-        .join(" + ")}`,
-  )
-  .join("; ");
-
 const RANKING_NOTE =
-  "Accent/case-insensitive substring match, in two passes. Pass 1 matches curated metadata only (" +
-  `${FAST_FIELDS}). When that fills fewer results than the requested limit, pass 2 additionally scans the ` +
-  `full text (${DEEP_FIELDS}) and appends what it finds. So a common term is answered from titles and ` +
-  "abstracts, and only a rare one pays for the full-text scan; `deep_scan` in the response says which " +
-  "happened. Results are interleaved round-robin across categories so each is represented; within a " +
-  "category, metadata matches precede full-text-only matches, index entries are ordered by collection " +
-  "frequency, and dated items newest-first. There is no numeric relevance score, and this is a discovery " +
-  "entry point, not a census — for exhaustive full-text counts use the search_* tools or " +
+  "Curated metadata first (title or name, tags, abstract, table of contents), then the full text if that leaves the page " +
+  "short (`deep_scan`). Each category is ordered by relevance (tag or exact name, title, abstract), then newest first, or " +
+  "most frequent in the index; categories alternate. A place to start, not a census: count with the search_* tools or " +
   "get_temporal_distribution.";
+
+/** Whether the tool profile offers a tool: one it leaves out is no way on. */
+function offered(tool: string): boolean {
+  const allowed = allowedTools(config.toolProfile);
+  return !allowed || allowed.has(tool);
+}
+
+/** What to do with a question typed as a sentence, whose words are rarely all in one item. */
+function sentenceHint(): string {
+  const semantic =
+    config.semanticSearchEnabled && offered("semantic_search_articles")
+      ? " To search by meaning, put the question to semantic_search_articles, semantic_search_publications or semantic_search_references."
+      : "";
+  return `Search one concept or name at a time.${semantic}`;
+}
+
+/** What to try after a search that found nothing. */
+function emptySearchHint(tokens: readonly string[]): string {
+  if (tokens.length < 2)
+    return `Try another spelling or the French name${offered("search_index") ? "; search_index lists the names the collection uses" : ""}.`;
+  return `No item contains all ${tokens.length} words. ${sentenceHint()}`;
+}
+
+/** What `fetch` returns as text for an item that has none, by subset. */
+const NO_TEXT: Partial<Record<Subset, string>> = {
+  index: "(This authority record has no description; its names and occurrences are in metadata.)",
+  images: "(This photograph has no description; open image_url in metadata.)",
+  references: "(This reference has no abstract in the collection.)",
+};
+const NO_FULLTEXT = `(No full text for this item in this dataset${NO_TEXT_REASON}. Use its metadata, or open its url.)`;
 
 /** Full-text tools to recommend in `fetch` when an item's text is truncated. */
 const FULLTEXT_TOOL: Partial<Record<Subset, { tool: string; idParam: string }>> = {
@@ -329,6 +300,7 @@ const SEARCH_OUTPUT = z.object({
   coverage_warning: z.string().optional(),
   requested_limit: z.number().int().optional(),
   limit_warning: z.string().optional(),
+  hint: z.string().optional(),
 });
 
 const FETCH_OUTPUT = z.object({
@@ -352,22 +324,19 @@ export function registerSearchTools(server: Server): void {
     {
       ...toolMeta("Search IWAC"),
       description:
-        "Search the Islam West Africa Collection across newspaper articles, Islamic publications, archival " +
-        "documents, academic references, audiovisual recordings, photographs, and the authority index " +
-        "(persons/places/organisations/events/subjects). " +
-        "Pass ONE concept or name — e.g. 'Tijaniyya', 'laïcité', 'Sheikh Gumi', 'pèlerinage'. Matching is accent- " +
-        "and case-insensitive; a multi-word query requires every word to appear somewhere in the item, so prefer a " +
-        "single concept per call. Press, publications, documents and index are in French, so French terms are what match " +
-        "them. Academic references are multilingual (French and English titles/abstracts); metadata/filter labels are French. Islamic terms appear in French transliteration (Tabaski not 'Eid al-Adha', charia " +
-        "not 'sharia', Maouloud not 'Mawlid'). Returns {results:[{id,title,url,category}], ranking}; each result's " +
-        "`category` names its subset and the `ranking` field documents the ordering. Pass an id to `fetch` to read " +
-        "the full text. For filtered queries (by country, date, or newspaper) use the search_* tools instead.",
+        "Search the Islam West Africa Collection across newspaper articles, Islamic publications, documents, academic " +
+        "references, audiovisual recordings, photographs and the authority index (persons, places, organisations, " +
+        "events, subjects). Pass ONE concept or name, e.g. 'Tijaniyya', 'laïcité', 'pèlerinage': every word must " +
+        "appear in the item, so a question finds nothing. Accents and case do not matter. The sources are in French, " +
+        "so French terms match (Tabaski, charia, Maouloud); the references are also in English. Returns {results:[{id,title,url,category}], " +
+        "ranking}, most relevant first within each category. Pass an id to `fetch` to read the item. To count, or to " +
+        "filter by country, date, newspaper or subject tag, use the search_* tools.",
       inputSchema: z.strictObject({
         query: z
           .string()
           .min(1)
           .describe(
-            "One concept, name, or short phrase; use French concept terms for primary sources, and French/English terms for references",
+            "One concept, name or short phrase, in French (or English, for references)",
           ),
         limit: z.number().int().optional().describe("Max results across all categories. Default 20, max 50."),
       }),
@@ -399,7 +368,8 @@ export function registerSearchTools(server: Server): void {
       const ignored = keywordTerms(queryStr).filter((term) => term.length < MIN_TOKEN_CHARS);
       if (tokens.length > MAX_KEYWORD_TERMS) {
         return errorResult({
-          error: `Query '${queryStr.slice(0, 80)}' matches at most ${MAX_KEYWORD_TERMS} terms; quote a phrase or narrow it`,
+          error: `A query matches at most ${MAX_KEYWORD_TERMS} terms, and this one has ${tokens.length}`,
+          hint: sentenceHint(),
         });
       }
       if (tokens.length === 0) {
@@ -419,12 +389,15 @@ export function registerSearchTools(server: Server): void {
       // missing a category reads as "nothing there", the same silent-zero trap
       // validateEnum exists to prevent. Mirrors get_collection_stats'
       // failed_subsets fan-out.
-      const runPass = (cols: (s: Subset) => string[], only?: (s: Subset) => boolean) =>
+      // The articles carry nearly every tag in use. Not awaited here, so the
+      // subsets load side by side; if theirs cannot, the tag only adds no weight.
+      const keyword = tagNamed("articles", queryStr).catch(() => undefined).then((tag) => ({ terms: tokens, tag }));
+      const runPass = (fullText: boolean, only?: (s: Subset) => boolean) =>
         Promise.all(
           SEARCH_SUBSETS.map(async (subset) => {
             if (only && !only(subset)) return { subset, hits: [] as Hit[], ok: true, searchable: true };
             try {
-              const { hits, searchable } = await searchSubset(subset, queryStr, cap.value, cols(subset));
+              const { hits, searchable } = await searchSubset(subset, queryStr, keyword, cap.value, fullText);
               return { subset, hits, ok: true, searchable };
             } catch (err) {
               console.error(`[iwac] search: subset ${subset} unavailable — ${(err as Error).message}`);
@@ -434,7 +407,7 @@ export function registerSearchTools(server: Server): void {
         );
 
       // Pass 1: curated metadata only (~150 ms across all subsets).
-      const fast = await runPass((s) => FAST_TEXT_COLS[s]);
+      const fast = await runPass(false);
       const unavailable = fast.filter((r) => !r.ok).map((r) => r.subset);
       // Every subset down is a failure, not an empty result set: returning
       // {count: 0} there would present a total outage as "no matches found".
@@ -446,7 +419,7 @@ export function registerSearchTools(server: Server): void {
         return errorResult({
           error:
             access?.message ??
-            "No IWAC subset could be loaded — the dataset cache is unavailable and Hugging Face could not be reached.",
+            "No IWAC subset could be loaded: the dataset cache is unavailable and Hugging Face could not be reached.",
           unavailable_categories: unavailable,
         });
       }
@@ -465,10 +438,7 @@ export function registerSearchTools(server: Server): void {
       const fastTotal = perSubset.reduce((n, l) => n + l.length, 0);
       const deepScan = fastTotal < cap.value;
       if (deepScan) {
-        const deep = await runPass(
-          (s) => TEXT_COLS[s],
-          (s) => HAS_HEAVY_TEXT[s] && fast.find((r) => r.subset === s)?.ok === true,
-        );
+        const deep = await runPass(true, (s) => HAS_HEAVY_TEXT[s] && fast.find((r) => r.subset === s)?.ok === true);
         // Both passes map SEARCH_SUBSETS in order, so deep[i] and fast[i] are
         // one subset, and fast[i].hits is the very array perSubset[i] holds.
         for (const [i, d] of deep.entries()) {
@@ -501,9 +471,12 @@ export function registerSearchTools(server: Server): void {
           ? `Not matched, being single characters: ${ignored.join(", ")}. ${RANKING_NOTE}`
           : RANKING_NOTE,
         deep_scan: deepScan,
-        search_coverage: coverage,
+        ...(results.length ? {} : { hint: emptySearchHint(tokens) }),
+        // Category by category only when one was missed: `deep_scan` already
+        // says whether the full text was read, and this ran to 130 tokens.
         ...(missing.length
           ? {
+              search_coverage: coverage,
               unavailable_categories: missing,
               coverage_warning:
                 `Search coverage is incomplete for ${missing.join(", ")}. ${deepFailures.length ? `Full-text pass failed for ${deepFailures.join(", ")}. ` : ""}Metadata hits may still be present; ` +
@@ -521,20 +494,25 @@ export function registerSearchTools(server: Server): void {
     {
       ...toolMeta("Fetch IWAC item"),
       description:
-        "Retrieve the full text and metadata of one IWAC item by an id returned from `search` (format " +
-        "'<category>:<number>', e.g. 'articles:28576'), an IWAC identifier or an item URL. " +
-        "Returns {id, title, text, url, metadata}: `text` is the " +
-        "item's OCR / abstract / transcription / description, `url` is the canonical islam.zmo.de link to cite, " +
-        "and `metadata` holds the remaining fields (author, date, country, newspaper, AI sentiment, …). " +
-        "Categories: articles, publications, references, documents, index, audiovisual, images.",
+        "Read one IWAC item by an id returned from `search` ('<category>:<number>', e.g. 'articles:28576'), an IWAC " +
+        "identifier or an item URL. Returns {id, title, text, url, metadata}: `text` is the full text, transcription, " +
+        "abstract or description, `url` the canonical islam.zmo.de link to cite, `metadata` the remaining fields " +
+        "(author, date, country, newspaper, AI sentiment, …). Also opens the research guide: 'skill://iwac-mcp/SKILL.md'.",
       inputSchema: z.strictObject({
         id: z
           .string()
-          .describe("Item id from search ('articles:28576'), identifier ('iwac-article-0000123') or item URL"),
+          .describe("'articles:28576', 'iwac-article-0000123', an item URL or a skill:// address"),
       }),
       outputSchema: FETCH_OUTPUT,
     },
     async ({ id: rawId }) => {
+      // The research guide is a set of resources, which several hosts never
+      // pass to the model (a Claude Desktop connector hands over tools only).
+      if (/^skill:\/\//i.test(rawId.trim())) {
+        const file = skillFile(rawId.trim().slice("skill://".length));
+        if (!file) return errorResult({ error: `No guide file '${rawId}'.`, valid_ids: skillUris() });
+        return structuredResult({ id: file.uri, title: file.uri.split("/").pop(), text: file.text, category: "guide", metadata: {} });
+      }
       const resolved = await resolveRef(rawId);
       if (!resolved.ok) return errorResult(resolved.body, resolved.code);
       const { subset, id: localId } = resolved;
@@ -561,7 +539,7 @@ export function registerSearchTools(server: Server): void {
       const description = typeof row.description === "string" ? row.description : "";
       const usedDescription = !bodyText.trim() && description.trim() !== "";
       const capped = capText(usedDescription ? description : bodyText);
-      const text = capped.text.trim() ? capped.text : "(no full text available for this item)";
+      const text = capped.text.trim() ? capped.text : (NO_TEXT[subset] ?? NO_FULLTEXT);
 
       const metadata: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(row)) {

@@ -21,13 +21,15 @@ import {
   dateRangeFilter,
   detailResult,
   errorResult,
+  itemId,
   allTermsFilter,
-  likeFilterIfExists,
+  personFilterIfExists,
   pipeValueFilterIfExists,
-  pubDateOrder,
+  rankedKeyword,
   resolveLimit,
   runListQuery,
-  TEXT_COLS,
+  subjectFilter,
+  searchOrder,
   textResult,
   toolMeta,
   validateDateBounds,
@@ -51,14 +53,14 @@ export function registerImageTools(server: Server): void {
         keyword: z
           .string()
           .optional()
-          .describe('French concept keyword; every word must occur in the title, creator, subject, place or caption; "quote" a phrase'),
+          .describe('French; every word must occur, in any order; "quote" a phrase'),
         country: countryParam({ nigeria: true }),
-        subject: z.string().optional().describe("Exact subject tag (pipe-aware)"),
-        spatial: z.string().optional().describe("Exact place name, e.g. Ouagadougou (pipe-aware)"),
-        creator: z.string().optional().describe("Photographer name (substring match)"),
+        subject: z.string().optional().describe("Subject tag"),
+        spatial: z.string().optional().describe("Exact place name, e.g. Ouagadougou"),
+        creator: z.string().optional().describe("Photographer name"),
         date_from: z.string().optional().describe("YYYY-MM-DD (or YYYY)"),
         date_to: z.string().optional().describe("YYYY-MM-DD (or YYYY)"),
-        limit: z.number().int().optional().describe("Default 20, max 50"),
+        limit: z.number().int().optional().describe("Default and max 50"),
         offset: z.number().int().optional(),
       }),
     },
@@ -66,33 +68,33 @@ export function registerImageTools(server: Server): void {
       const schema = await ensureView("images");
       const country = validateEnum(args.country, COUNTRIES, "country");
       if (country.err) return errorResult(country.err);
-      const limit = resolveLimit(args.limit, 20, 50);
+      const limit = resolveLimit(args.limit, 50, 50);
       const offset = capOffset(args.offset);
       const dates = validateDateBounds(args.date_from, args.date_to);
       if (dates.err) return errorResult(dates.err);
       const where: string[] = [];
       const params: Bindable[] = [];
 
-      const keywordError = allTermsFilter(schema, where, params, TEXT_COLS.images, args.keyword);
+      const keywordError = allTermsFilter("images", schema, where, params, args.keyword);
       if (keywordError) return errorResult({ error: keywordError });
       pipeValueFilterIfExists(schema, where, params, "country", country.canonical);
-      pipeValueFilterIfExists(schema, where, params, "subject", args.subject);
+      const tagNote = await subjectFilter("images", schema, where, params, args.subject);
       pipeValueFilterIfExists(schema, where, params, "spatial", args.spatial);
-      likeFilterIfExists(schema, where, params, "creator", args.creator);
+      personFilterIfExists(schema, where, params, "creator", args.creator);
       // Photographs carry day-precision capture dates, like articles.
       dateRangeFilter(schema, where, params, args.date_from, args.date_to);
 
-      return textResult(
-        await runListQuery({
-          subset: "images",
-          where,
-          params,
-          cols: colsFor("images", schema, "summary"),
-          orderBy: pubDateOrder(schema),
-          limit,
-          offset,
-        }),
-      );
+      const env = await runListQuery({
+        subset: "images",
+        where,
+        params,
+        cols: colsFor("images", schema, "summary"),
+        order: searchOrder("images", schema, undefined, await rankedKeyword("images", args.keyword)),
+        limit,
+        offset,
+      });
+      if (tagNote) env.note = tagNote;
+      return textResult(env);
     },
   );
 
@@ -104,7 +106,7 @@ export function registerImageTools(server: Server): void {
       description:
         "Get one photograph by id: title, photographer, capture date, place and coordinates, subjects, rights, " +
         "the IIIF manifest, and the full-resolution `image_url`. The server returns URLs, not image bytes.",
-      inputSchema: z.strictObject({ image_id: z.number().int() }),
+      inputSchema: z.strictObject({ image_id: itemId("images") }),
     },
     ({ image_id }) => detailResult("images", "Image", image_id),
   );

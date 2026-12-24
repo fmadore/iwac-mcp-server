@@ -1,5 +1,5 @@
 import { q, selectList } from "../../db.js";
-import { ALL_SUBSETS, type Subset } from "../../config.js";
+import { ALL_SUBSETS, config, type Subset } from "../../config.js";
 import { DEFAULT_SENTIMENT_MODEL, sentimentCols } from "./sentiment.js";
 import { HIJRI_COLS, HIJRI_DATE_EXPR } from "./calendar.js";
 import { canonicalUrlSql } from "./urls.js";
@@ -42,6 +42,7 @@ import { canonicalUrlSql } from "./urls.js";
  *            table (median 6-12k characters, so 50 of them would run to ~100k
  *            tokens); get_publication_fulltext returns the rest.
  *   list     index only: the lean list_subjects/locations/persons rows
+ *   listTypes      index only: list + `type` (list_subjects mixes two types)
  *   listCountries  index only: list + `countries` (the country-filtered lists)
  *   sentiment      articles only: the search_by_sentiment rows
  */
@@ -53,6 +54,7 @@ export type FieldView =
   | "withToc"
   | "tocPreview"
   | "list"
+  | "listTypes"
   | "listCountries"
   | "sentiment";
 
@@ -62,6 +64,7 @@ const VIEW_BASE: Partial<Record<FieldView, FieldView>> = {
   triage: "summary",
   withToc: "summary",
   tocPreview: "summary",
+  listTypes: "list",
   listCountries: "list",
 };
 
@@ -80,6 +83,11 @@ interface SubsetField {
   body?: boolean;
   /** Part of the subset's keyword-search surface (derives TEXT_COLS). */
   searchable?: boolean;
+  /** How much a keyword match here says about the item, against the subset's
+   * other searchable columns (relevance.ts); 1 when absent. Columns of one
+   * weight are read as one text, so a word in both languages of an abstract
+   * counts once. Unused on `heavy` columns, whose occurrences are counted. */
+  weight?: number;
   /**
    * A full-text blob rather than a metadata field: matching it means folding and
    * scanning hundreds of MB. Measured on the July 2026 dataset, one accent-folded
@@ -143,6 +151,23 @@ export function sameAsField(cols: readonly string[]): { expr: string; requires: 
 /** Truncated abstract for reference search results (full text via get_reference). */
 const ABSTRACT_SNIPPET_EXPR = snippetExpr("abstract");
 
+/**
+ * Whether the item's full text can be read here. More than half the articles
+ * have none in the public dataset, and opening one to find out costs a call.
+ * The private mirror has nearly every text, so its rows leave the key out.
+ */
+const HAS_FULLTEXT = (views: FieldView[]): SubsetField => ({
+  expr: '"OCR_is_public"',
+  exprFor: () => (config.privateDataset ? "NULL" : '"OCR_is_public"'),
+  alias: "has_fulltext",
+  requires: ["OCR_is_public"],
+  views,
+});
+
+/** The file of a deposited recording. Most have only a picture of the disc or
+ * its sleeve there, which is no recording to offer. */
+const MEDIA_FILE_EXPR = `CASE WHEN regexp_matches(lower(trim("PDF")), '[.](jpe?g|png|gif|webp|tiff?)$') THEN NULL ELSE "PDF" END`;
+
 const ALL_ARTICLE_VIEWS: FieldView[] = ["detail", "fetch", "summary", "sentiment"];
 
 /**
@@ -159,7 +184,7 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
   articles: [
     ...ID_URL(ALL_ARTICLE_VIEWS),
     { expr: "identifier", views: ["detail"] },
-    { expr: "title", views: ALL_ARTICLE_VIEWS, searchable: true },
+    { expr: "title", views: ALL_ARTICLE_VIEWS, searchable: true, weight: 4 },
     { expr: "author", views: ["detail", "fetch", "summary"] },
     { expr: "newspaper", views: ALL_ARTICLE_VIEWS },
     { expr: "country", views: ALL_ARTICLE_VIEWS },
@@ -170,10 +195,14 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
     // before the pipeline wrote the columns, so it costs nothing until it can
     // say something.
     { expr: HIJRI_DATE_EXPR, alias: "hijri_date", requires: HIJRI_COLS, views: ALL_ARTICLE_VIEWS },
-    { expr: "subject", views: ["detail", "fetch", "summary"] },
+    // Searched since December 2026. The curator's tags are the best evidence of
+    // what an article is about, and most articles have no public text to match:
+    // the keyword "terrorisme" missed 1,405 of the 2,583 articles tagged with it.
+    { expr: "subject", views: ["detail", "fetch", "summary"], searchable: true, weight: 2 },
     { expr: "spatial", views: ["detail", "fetch", "summary"] },
     { expr: "language", views: ["detail", "fetch", "summary"] },
     { expr: "nb_pages", views: ["detail"] },
+    HAS_FULLTEXT(["summary", "sentiment"]),
     // `triage` only, not `summary`: search_articles returns the ~500-char
     // abstract solely under with_description (it costs ~125 tokens/row).
     {
@@ -182,6 +211,7 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
       requires: ["descriptionAI"],
       views: ["detail", "fetch", "triage"],
       searchable: true,
+      weight: 3,
     },
     // The English half of the bilingual summary (the dataset splits the two
     // `@language` literals into `descriptionAI` + `descriptionAI_en` rather
@@ -204,6 +234,7 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
       requires: ["descriptionAI_en"],
       views: [],
       searchable: true,
+      weight: 3,
     },
     { expr: SENTIMENT.polarity, alias: "polarity", requires: [SENTIMENT.polarity], views: ALL_ARTICLE_VIEWS },
     {
@@ -226,22 +257,24 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
 
   publications: [
     ...ID_URL(["detail", "fetch", "summary"]),
-    { expr: "title", views: ["detail", "fetch", "summary"], searchable: true },
+    { expr: "title", views: ["detail", "fetch", "summary"], searchable: true, weight: 4 },
     { expr: "newspaper", views: ["detail", "fetch", "summary"] },
     { expr: "country", views: ["detail", "fetch", "summary"] },
     { expr: "pub_date", alias: "date", requires: ["pub_date"], views: ["detail", "fetch", "summary"] },
     { expr: HIJRI_DATE_EXPR, alias: "hijri_date", requires: HIJRI_COLS, views: ["detail", "fetch", "summary"] },
-    { expr: "subject", views: ["detail", "fetch", "summary"], searchable: true },
+    { expr: "subject", views: ["detail", "fetch", "summary"], searchable: true, weight: 2 },
     { expr: "language", views: ["detail", "fetch", "summary"] },
     // Summary-only, matching the previous hand-written lists: the detail/fetch
     // projections never carried nb_pages for publications.
     { expr: "nb_pages", views: ["summary"] },
+    HAS_FULLTEXT(["summary"]),
     {
       expr: '"tableOfContents"',
       alias: "table_of_contents",
       requires: ["tableOfContents"],
       views: ["detail", "fetch", "withToc"],
       searchable: true,
+      weight: 3,
     },
     { expr: snippetExpr("tableOfContents", 600), alias: "table_of_contents", requires: ["tableOfContents"], views: ["tocPreview"] },
     { expr: '"OCR"', alias: "ocr_text", requires: ["OCR"], views: ["detail", "fetch"], body: true, searchable: true, heavy: true },
@@ -250,7 +283,7 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
   references: [
     ...ID_URL(["detail", "fetch", "summary"]),
     { expr: "identifier", views: ["detail"] },
-    { expr: "title", views: ["detail", "fetch", "summary"], searchable: true },
+    { expr: "title", views: ["detail", "fetch", "summary"], searchable: true, weight: 4 },
     { expr: "author", views: ["detail", "fetch", "summary"] },
     { expr: "editor", views: ["detail", "fetch"] },
     { expr: "type", views: ["detail", "fetch", "summary"] },
@@ -266,7 +299,7 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
     { expr: "nb_pages", views: ["detail"] },
     { expr: "edition", views: ["detail"] },
     { expr: "extent", views: ["detail"] },
-    { expr: "subject", views: ["detail"] },
+    { expr: "subject", views: ["detail"], searchable: true, weight: 2 },
     { expr: "spatial", views: ["detail"] },
     { expr: "language", views: ["detail", "fetch", "summary"] },
     { expr: "country", views: ["detail", "fetch", "summary"] },
@@ -278,22 +311,22 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
     { expr: "review_of", views: ["detail"] },
     { expr: "provenance", views: ["detail"] },
     { expr: ABSTRACT_SNIPPET_EXPR, alias: "abstract_snippet", requires: ["abstract"], views: ["summary"] },
-    { expr: "abstract", alias: "abstract", requires: ["abstract"], views: ["detail", "fetch"], body: true, searchable: true },
+    { expr: "abstract", alias: "abstract", requires: ["abstract"], views: ["detail", "fetch"], body: true, searchable: true, weight: 3 },
     // The English abstract, on 502 of 1,241 references: searched, never
     // returned, like the English half of the bilingual summaries. Without it
     // an English keyword missed French-abstract references that match it.
-    { expr: "abstract_en", views: [], searchable: true },
+    { expr: "abstract_en", views: [], searchable: true, weight: 3 },
   ],
 
   documents: [
     ...ID_URL(["detail", "fetch", "summary"]),
     { expr: "identifier", views: ["detail"] },
-    { expr: "title", views: ["detail", "fetch", "summary"], searchable: true },
+    { expr: "title", views: ["detail", "fetch", "summary"], searchable: true, weight: 4 },
     { expr: "author", views: ["detail", "fetch", "summary"] },
     { expr: "country", views: ["detail", "fetch", "summary"] },
     { expr: "pub_date", alias: "date", requires: ["pub_date"], views: ["detail", "fetch", "summary"] },
     { expr: "type", views: ["detail", "fetch", "summary"] },
-    { expr: "subject", views: ["detail", "fetch", "summary"], searchable: true },
+    { expr: "subject", views: ["detail", "fetch", "summary"], searchable: true, weight: 2 },
     { expr: "spatial", views: ["detail"] },
     { expr: "language", views: ["detail", "fetch"] },
     { expr: "nb_pages", views: ["detail"] },
@@ -305,6 +338,7 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
       requires: ["descriptionAI"],
       views: ["detail", "fetch", "summary"],
       searchable: true,
+      weight: 3,
     },
     // English half of the bilingual summary — searched, never returned, so a
     // response carries one summary rather than two. See articles.descriptionAI_en.
@@ -314,6 +348,7 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
       requires: ["descriptionAI_en"],
       views: [],
       searchable: true,
+      weight: 3,
     },
     { expr: "nb_mots", alias: "word_count", requires: ["nb_mots"], views: ["detail"] },
     { expr: '"OCR"', alias: "ocr_text", requires: ["OCR"], views: ["detail", "fetch"], body: true, searchable: true, heavy: true },
@@ -321,17 +356,18 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
 
   index: [
     ...ID_URL(["fetch", "summary", "list"]),
-    { expr: '"Titre"', alias: "title", requires: ["Titre"], views: ["fetch", "summary", "list"], searchable: true },
+    { expr: '"Titre"', alias: "title", requires: ["Titre"], views: ["fetch", "summary", "list"], searchable: true, weight: 4 },
     // Pipe-separated aliases — the columns that make a search for "Dahomey"
-    // resolve to "Bénin". Carried in search results only.
+    // resolve to "Bénin". Left out of the frequency lists, which only rank names.
     {
       expr: '"Titre alternatif"',
       alias: "alternate_titles",
       requires: ["Titre alternatif"],
-      views: ["summary"],
+      views: ["fetch", "summary"],
       searchable: true,
+      weight: 4,
     },
-    { expr: '"Type"', alias: "type", requires: ["Type"], views: ["fetch", "summary"] },
+    { expr: '"Type"', alias: "type", requires: ["Type"], views: ["fetch", "summary", "listTypes"] },
     { expr: "frequency", views: ["fetch", "summary", "list"] },
     // Wikidata, ORCID and OpenAlex author URLs (Dec 2026: Wikidata on 3,375 of
     // 7,397 entries; ORCID 211 and OpenAlex 402, persons only). An ORCID or
@@ -360,33 +396,31 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
     { expr: "added_date", views: ["detail"] },
     // A YouTube row has NO file: its media carries only a thumbnail derivative,
     // so `PDF` is empty and `iiif_manifest` would resolve to a 0-canvas
-    // manifest. Both stay detail/fetch-only and, being empty, are dropped from
-    // those rows by the result compaction rather than advertising a file that
-    // is not there.
+    // manifest. Being empty, both are dropped from those rows by the result
+    // compaction rather than advertising a file that is not there.
     { expr: "iiif_manifest", views: ["detail", "fetch"] },
-    { expr: "PDF", alias: "media_url", requires: ["PDF"], views: ["detail", "fetch", "summary"] },
+    { expr: MEDIA_FILE_EXPR, alias: "media_url", requires: ["PDF"], views: ["detail", "fetch", "summary"] },
     { expr: "thumbnail", views: ["detail", "fetch"] },
-    // Where the item can actually be watched — the canonical YouTube watch URL
-    // for the 1,724 harvested rows, empty for the deposited ones (whose file
-    // IS `media_url`). Carried in search rows as well as detail: `media_url` is
-    // filled for 47 of 1,771 rows, so before this column a page of results
-    // offered no way to reach the recording, and the caller had no way to tell
-    // an item with no file from an item with no link. The two are named
-    // differently on purpose — `external_url` is a page to open, `media_url` a
-    // file to fetch — matching how references names its outbound link.
+    // Where the item can actually be watched: the canonical YouTube watch URL
+    // for the harvested rows, empty for the deposited ones. Carried in search
+    // rows as well as detail, since almost no row has a `media_url`; without it
+    // a page of results offered no way to reach the recording. The two are
+    // named differently on purpose: `external_url` is a page to open,
+    // `media_url` a file to fetch, matching how references names its outbound
+    // link.
     { expr: '"URL"', alias: "external_url", requires: ["URL"], views: ["detail", "fetch", "summary"] },
     // Which of the two populations a row belongs to (`youtube` | `deposited`).
     // Two tokens that make every other absence on the row legible; without it,
     // "no media_url, no creator, no transcription" reads as a broken record
     // rather than as an embedded video.
     { expr: "source_type", views: ["detail", "fetch", "summary"] },
-    { expr: "title", views: ["detail", "fetch", "summary"], searchable: true },
-    { expr: "creator", views: ["detail", "fetch", "summary"], searchable: true },
+    { expr: "title", views: ["detail", "fetch", "summary"], searchable: true, weight: 4 },
+    { expr: "creator", views: ["detail", "fetch", "summary"], searchable: true, weight: 2 },
     // For a harvested row this is the CHANNEL (RTB, AEEM Togo, CERFI…), which is
     // the strongest single facet the YouTube cohort has — 27 of 1,771 rows carry
     // a subject, but 1,769 carry a publisher. Hence the dedicated filter on
     // search_audiovisual rather than keyword-only reach.
-    { expr: "publisher", views: ["detail", "fetch", "summary"], searchable: true },
+    { expr: "publisher", views: ["detail", "fetch", "summary"], searchable: true, weight: 2 },
     { expr: "country", views: ["detail", "fetch", "summary"] },
     { expr: "pub_date", alias: "date", requires: ["pub_date"], views: ["detail", "fetch", "summary"] },
     { expr: "volume", views: ["detail", "fetch"] },
@@ -398,10 +432,17 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
     { expr: "duration_seconds", views: ["detail", "fetch", "summary"] },
     { expr: "extent", views: ["detail", "fetch"] },
     { expr: "medium", views: ["detail", "fetch", "summary"] },
+    // Said only where it holds: few videos have one, nearly all the discs do.
+    {
+      expr: `CASE WHEN length(trim(coalesce("OCR", ''))) > 0 THEN true END`,
+      alias: "has_transcription",
+      requires: ["OCR"],
+      views: ["summary"],
+    },
     { expr: "type", views: ["detail"] },
     { expr: "rights", views: ["detail"] },
     { expr: "contributor", views: ["detail"] },
-    { expr: "subject", views: ["detail", "fetch", "summary"], searchable: true },
+    { expr: "subject", views: ["detail", "fetch", "summary"], searchable: true, weight: 2 },
     { expr: "spatial", views: ["detail", "fetch", "summary"], searchable: true },
     { expr: "language", views: ["detail", "fetch", "summary"], searchable: true },
     // Searchable but not projected into search rows, matching the previous
@@ -413,6 +454,7 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
       requires: ["descriptionAI"],
       views: ["detail", "fetch"],
       searchable: true,
+      weight: 3,
     },
     // Empty corpus-wide today (0 of 1,771), like its French counterpart —
     // carried so that populating the summaries later is a data change, not a
@@ -423,6 +465,7 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
       requires: ["descriptionAI_en"],
       views: [],
       searchable: true,
+      weight: 3,
     },
     // The item's own blurb — a YouTube video description for the harvested rows,
     // a bilingual synopsis for the deposited ones — and for most of this subset
@@ -434,7 +477,7 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
     // (median ~205 characters): it belongs in the fast pass, so the unified
     // `search` finds these videos without falling through to the OCR scan.
     { expr: snippetExpr("description"), alias: "description_snippet", requires: ["description"], views: ["summary"] },
-    { expr: "description", views: ["detail", "fetch"], searchable: true },
+    { expr: "description", views: ["detail", "fetch"], searchable: true, weight: 3 },
     // The transcription column, added to the dataset in July 2026. It is the
     // ONLY real text this subset has: `descriptionAI` is still empty for all
     // 1,771 rows, so leaving it as the body made every `fetch` on an audiovisual
@@ -463,16 +506,16 @@ export const SUBSET_FIELDS: Record<Subset, SubsetField[]> = {
     { expr: "image_url", views: ["detail", "fetch", "summary"] },
     { expr: "thumbnail", views: ["detail", "fetch"] },
     { expr: "iiif_manifest", views: ["detail", "fetch"] },
-    { expr: "title", views: ["detail", "fetch", "summary"], searchable: true },
+    { expr: "title", views: ["detail", "fetch", "summary"], searchable: true, weight: 4 },
     { expr: "type", views: ["detail"] },
-    { expr: "creator", views: ["detail", "fetch", "summary"], searchable: true },
+    { expr: "creator", views: ["detail", "fetch", "summary"], searchable: true, weight: 2 },
     { expr: "pub_date", alias: "date", requires: ["pub_date"], views: ["detail", "fetch", "summary"] },
     { expr: "country", views: ["detail", "fetch", "summary"] },
     { expr: "spatial", views: ["detail", "fetch", "summary"], searchable: true },
     { expr: "coordinates", views: ["detail", "fetch", "summary"] },
-    { expr: "subject", views: ["detail", "fetch", "summary"], searchable: true },
+    { expr: "subject", views: ["detail", "fetch", "summary"], searchable: true, weight: 2 },
     { expr: "rights", views: ["detail"] },
-    { expr: "description", views: ["detail", "fetch"], body: true, searchable: true },
+    { expr: "description", views: ["detail", "fetch"], body: true, searchable: true, weight: 3 },
   ],
 };
 
@@ -498,11 +541,18 @@ export function colsFor(subset: Subset, schema: Set<string>, view: FieldView): s
     else items.push([expr, alias, field.requires ?? [field.expr]]);
   }
   const projected = selectList(schema, items);
-  const hasSentiment = subset === "articles" && SUBSET_FIELDS.articles.some((field) =>
-    ["polarity", "centrality", "subjectivity"].includes(field.alias ?? "") &&
-    field.views.some((v) => chain.has(v)) && (field.requires ?? [field.expr]).every((c) => schema.has(c)),
-  );
-  return hasSentiment ? `${projected}, '${DEFAULT_SENTIMENT_MODEL.id}' AS sentiment_model` : projected;
+  // A record read on its own names the model of its labels. A list names it
+  // once for all its rows (`labelledBy`).
+  const single = view === "detail" || view === "fetch";
+  return single && subset === "articles" && schema.has(SENTIMENT.polarity)
+    ? `${projected}, '${DEFAULT_SENTIMENT_MODEL.id}' AS sentiment_model`
+    : projected;
+}
+
+/** The model behind the AI labels of a list's rows, where they carry any. */
+export function labelledBy(rows: readonly unknown[]): { sentiment_model?: string } {
+  const labelled = rows.some((row) => typeof row === "object" && row !== null && "polarity" in row);
+  return labelled ? { sentiment_model: DEFAULT_SENTIMENT_MODEL.id } : {};
 }
 
 /**
@@ -527,6 +577,24 @@ export const TEXT_COLS: Record<Subset, string[]> = Object.fromEntries(
 export const FAST_TEXT_COLS: Record<Subset, string[]> = Object.fromEntries(
   ALL_SUBSETS.map((s) => [s, SUBSET_FIELDS[s].filter((f) => f.searchable && !f.heavy).map(baseColumn)]),
 ) as Record<Subset, string[]>;
+
+/** The searchable columns other than the heavy ones, grouped by weight, for relevance.ts. */
+export const TEXT_WEIGHTS: Record<Subset, [weight: number, columns: string[]][]> = Object.fromEntries(
+  ALL_SUBSETS.map((s) => {
+    const groups = new Map<number, string[]>();
+    for (const field of SUBSET_FIELDS[s]) {
+      if (!field.searchable || field.heavy) continue;
+      const weight = field.weight ?? 1;
+      groups.set(weight, [...(groups.get(weight) ?? []), baseColumn(field)]);
+    }
+    return [s, [...groups]];
+  }),
+) as Record<Subset, [number, string[]][]>;
+
+/** The full-text column of each subset that has one. */
+export const HEAVY_COL: Partial<Record<Subset, string>> = Object.fromEntries(
+  ALL_SUBSETS.flatMap((s) => SUBSET_FIELDS[s].filter((f) => f.searchable && f.heavy).map((f) => [s, baseColumn(f)])),
+);
 
 /** Subsets whose search surface has a `heavy` column worth a second pass. */
 export const HAS_HEAVY_TEXT: Record<Subset, boolean> = Object.fromEntries(

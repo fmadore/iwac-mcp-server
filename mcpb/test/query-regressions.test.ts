@@ -93,22 +93,23 @@ test("country_raw selects a grouped country combination without widening to its 
 });
 
 // #70: three silent-widening edge cases of the one keyword rule (D7).
-test("an empty quoted keyword is refused instead of selecting the whole subset", () => {
-  for (const keyword of ['""', '" "', '""  ""']) {
+test("a keyword with nothing to look for is refused instead of selecting the whole subset", () => {
+  // The last one is an accent without its letter: once accents are removed, every text contains it.
+  for (const keyword of ['""', '" "', '""  ""', "\u0301"]) {
     const agg = aggregateFilters("articles", new Set(["title"]), { keyword });
     assert.match(agg.err?.error ?? "", /no search term/, keyword);
     const where: string[] = [];
-    assert.match(allTermsFilter(new Set(["title"]), where, [], ["title"], keyword) ?? "", /no search term/, keyword);
+    assert.match(allTermsFilter("articles", new Set(["title"]), where, [], keyword) ?? "", /no search term/, keyword);
     assert.equal(where.length, 0);
   }
   // A literal keyword with aliases is matched as written, so it is still runnable.
   assert.equal(aggregateFilters("articles", new Set(["title"]), { keyword: '""', keyword_aliases: ["hadj"] }).err, undefined);
   // An absent or blank keyword on the per-subset tools still means "no keyword".
   const words = (n: number) => Array.from({ length: n }, (_, i) => `mot${i}`).join(" ");
-  assert.equal(allTermsFilter(new Set(["title"]), [], [], ["title"], words(12)), undefined);
-  assert.match(allTermsFilter(new Set(["title"]), [], [], ["title"], words(13)) ?? "", /at most 12 terms/);
-  assert.equal(allTermsFilter(new Set(["title"]), [], [], ["title"], undefined), undefined);
-  assert.equal(allTermsFilter(new Set(["title"]), [], [], ["title"], ""), undefined);
+  assert.equal(allTermsFilter("articles", new Set(["title"]), [], [], words(12)), undefined);
+  assert.match(allTermsFilter("articles", new Set(["title"]), [], [], words(13)) ?? "", /at most 12 terms/);
+  assert.equal(allTermsFilter("articles", new Set(["title"]), [], [], undefined), undefined);
+  assert.equal(allTermsFilter("articles", new Set(["title"]), [], [], ""), undefined);
 });
 
 test("unified search keeps a quoted phrase whole, like every other tool", () => {

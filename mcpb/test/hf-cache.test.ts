@@ -166,6 +166,21 @@ describe("Hugging Face cache freshness", () => {
   });
 });
 
+describe("an offline cache", () => {
+  it("is only read: a subset that is not there leaves no folder behind", async () => {
+    const cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), "iwac-offline-"));
+    const original = { ...config };
+    try {
+      Object.assign(config, { cacheDir: path.join(cacheDir, "private-full"), offline: true });
+      await assert.rejects(ensureSubset("articles"), /IWAC_OFFLINE is set but there are no cached parquet files for articles/);
+      assert.deepEqual(await fs.readdir(cacheDir), []);
+    } finally {
+      Object.assign(config, original);
+      await fs.rm(cacheDir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("private dataset access", () => {
   it("isolates caches and authenticates both requests without public token use", async () => {
     const base = await fs.mkdtemp(path.join(os.tmpdir(), "iwac-private-"));

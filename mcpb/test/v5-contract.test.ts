@@ -71,7 +71,7 @@ describe("tool profiles", () => {
 describe("provenance summary", () => {
   const full = {
     snapshot_id: "a".repeat(64),
-    analysis_version: "iwac-research-v3",
+    analysis_version: "iwac-research-v4",
     tool: "search",
     arguments: { query: "x" },
     datasets: {

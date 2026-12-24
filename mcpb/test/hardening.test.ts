@@ -144,6 +144,22 @@ describe("IWAC_MCP_ALLOWED_ORIGINS wildcard", () => {
   });
 });
 
+describe("a query that outgrows DuckDB's memory limit", () => {
+  it("advises a narrower query, and keeps DuckDB's own advice for the log", async (t) => {
+    const log = t.mock.method(console, "error", () => {});
+    const failing = (message: string) => wrapToolCallback("t", async () => { throw new Error(message); });
+    const result = await failing("Out of Memory Error: could not allocate block\n\nPossible solutions:\n* SET threads=X")(
+      {}, fakeExtra(new AbortController().signal),
+    );
+    assert.equal((result as { isError?: boolean }).isError, true);
+    assert.equal(payload(result).code, "invalid_argument");
+    assert.match(String(payload(result).error), /needs more memory.*narrow it/);
+    assert.match(String(at(log.mock.calls, 0).arguments[0]), /could not allocate block$/);
+    // Any other failure still surfaces as itself.
+    await assert.rejects(failing("Binder Error: no such column")({}, fakeExtra(new AbortController().signal)), /Binder Error/);
+  });
+});
+
 describe("a tool call that outlives its deadline", () => {
   it("says a first-run download is still going on, and the download finishes anyway", async () => {
     let release!: () => void;

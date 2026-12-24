@@ -112,7 +112,7 @@ export function temporalView(p: TemporalPayload): ViewResult {
         ? `${fmtInt(p.imprecise_date_count)} dates are too imprecise for this calendar.`
         : undefined,
       normalized
-        ? `Denominator: ${p.normalize_by === "searchable" ? "items with available body text" : "all archived items"} in the same country/outlet/date scope, with thematic filters removed. Missing denominator is unavailable, not zero.`
+        ? `Denominator: ${p.normalize_by === "searchable" ? "items with available body text" : "all collection items"} in the same country/outlet/date scope, with thematic filters removed. Missing denominator is unavailable, not zero.`
         : undefined,
       p.note,
     ],
@@ -137,7 +137,7 @@ export function temporalView(p: TemporalPayload): ViewResult {
       },
       {
         id: "normalize",
-        label: normalized ? "Show raw counts" : "Normalize by archived scope",
+        label: normalized ? "Show raw counts" : "Show share of the collection",
         run: (ctx) => {
           const { normalize_by: _old, ...rest } = args;
           return ctx.run("get_temporal_distribution", { ...rest, ...(!normalized ? { normalize_by: "scope" } : {}) });
@@ -148,14 +148,14 @@ export function temporalView(p: TemporalPayload): ViewResult {
         ? [
             {
               id: "scope",
-              label: "Normalize by archived scope",
+              label: "Show share of the collection",
               run: (ctx: ViewContext) => ctx.run("get_temporal_distribution", { ...args, normalize_by: "scope" }),
             },
           ]
         : [
             {
               id: "searchable",
-              label: "Normalize within available body text",
+              label: "Show share of items with full text",
               run: (ctx: ViewContext) => ctx.run("get_temporal_distribution", { ...args, normalize_by: "searchable" }),
             },
           ]),

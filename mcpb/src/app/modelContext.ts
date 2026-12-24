@@ -9,7 +9,7 @@ const object = (value: unknown): ObjectValue =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as ObjectValue : {};
 const SUBSETS = new Set(["articles", "publications", "documents", "audiovisual", "images", "index", "references"]);
 const FILTER_KEYS = ["keyword", "keyword_mode", "country", "newspaper", "subject", "date_from", "date_to", "hijri_month", "hijri_year", "country_filter", "newspaper_filter", "language", "author", "type", "min_prob", "topic_id"];
-const COUNT_KEYS = ["total_matches", "total_articles", "total_records", "count", "dated_count", "undated_count", "invalid_date_count", "imprecise_date_count", "projected", "offset", "limit", "overlap", "omitted_cells"];
+const COUNT_KEYS = ["total_matches", "listed_matches", "total_articles", "total_records", "count", "dated_count", "undated_count", "invalid_date_count", "imprecise_date_count", "projected", "offset", "limit", "overlap", "omitted_cells"];
 
 /** Small, whitelisted display state for updateModelContext. Never copy result
  * bodies, export content, distribution arrays, vectors or point coordinates. */

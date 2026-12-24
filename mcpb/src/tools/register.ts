@@ -120,6 +120,17 @@ function deadlineOutcome(clientSignal: AbortSignal | undefined, deadlineMs: numb
   );
 }
 
+/** A query that outgrew DuckDB's memory limit. DuckDB's own text advises
+ * settings ("SET threads=X") that no caller can change, so it goes to the log. */
+function memoryOutcome(err: unknown): ToolOutcome | undefined {
+  if (!(err instanceof Error) || !err.message.startsWith("Out of Memory Error")) return undefined;
+  console.error(`[iwac] warning: ${err.message.split("\n", 1)[0]}`);
+  return errorResult(
+    { error: "The query needs more memory than this server allows; narrow it (fewer words, a country, a shorter date range) and retry." },
+    "invalid_argument",
+  );
+}
+
 /** At most one progress notification per this many milliseconds. */
 export const PROGRESS_INTERVAL_MS = 1_000;
 
@@ -192,7 +203,7 @@ export function wrapToolCallback(
         try {
           result = await callback(input, extra);
         } catch (err) {
-          const mapped = deadlineOutcome(extra.mcpReq.signal, deadlineMs, err);
+          const mapped = deadlineOutcome(extra.mcpReq.signal, deadlineMs, err) ?? memoryOutcome(err);
           if (mapped) return mapped;
           throw err;
         }

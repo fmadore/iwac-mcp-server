@@ -80,6 +80,7 @@ export function addOverviewCases(CASES) {
         {
           country: "Burkina Faso",
           article_count: 4000,
+          fulltext_percent: 31,
           newspaper_count: 12,
           date_range: { earliest: "1990-01-01", latest: "2020-12-31" },
           polarity: { Positif: 1000, Neutre: 2000, Négatif: 1000 },
@@ -89,6 +90,7 @@ export function addOverviewCases(CASES) {
     },
     (markup) => {
       if (!markup.includes("Burkina Faso")) return "missing a country";
+      if (!markup.includes("31% with full text")) return "a country's share of full text is not in its tooltip";
       if (!markup.includes("Polarity mix per country")) return "polarity panel did not render";
       // The chart must name the model that judged, not just "AI".
       if (!markup.includes("gpt-5-6-luna")) return "polarity chart did not name its model";
@@ -110,10 +112,12 @@ export function addOverviewCases(CASES) {
         newspaper: `Journal ${i}`,
         country: "Benin",
         article_count: 100 - i,
+        fulltext_percent: i ? 100 : 0,
       })),
     },
     (markup) => {
       if (!markup.includes("Journal 0")) return "missing the top title";
+      if (!markup.includes("0% with full text")) return "a newspaper without full text must say so";
       if (markup.includes("Journal 29")) return "drew past the top-N cap";
       if (!markup.includes("Showing the top 25 of 30")) return "capped the list without saying so";
       return null;
@@ -172,10 +176,13 @@ export function addOverviewCases(CASES) {
       total_records: 18672,
       fulltext_coverage: { articles: { with_fulltext: 7480, total: 12287, percent: 61 } },
       fulltext_note: "This is the PUBLIC dataset: full text (OCR) ships only for public items.",
+      article_fulltext_percent: { by_country: { Togo: 84, Niger: 0 }, by_decade: { "2000s": 95, "2020s": 3 } },
       newspaper_count: 118,
     },
     (markup) => {
       if (!markup.includes("articles")) return "missing a treemap cell";
+      if (!markup.includes("Articles with full text, by decade") || !markup.includes("2020s: 3%")) return "text by decade not drawn";
+      if (!markup.includes("Niger: 0%")) return "a country without text must be shown, at 0%";
       if (!markup.includes("61%")) return "full-text gauge did not render the share";
       if (!markup.includes("PUBLIC dataset")) return "dropped the full-text caveat";
       return null;

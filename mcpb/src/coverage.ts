@@ -23,6 +23,11 @@ export const FULLTEXT_INSTRUCTIONS_PUBLIC =
 /** The full-text sentences of the handshake's INTERPRETATION paragraph. */
 export const FULLTEXT_INSTRUCTIONS = PRIVATE ? FULLTEXT_INSTRUCTIONS_PRIVATE : FULLTEXT_INSTRUCTIONS_PUBLIC;
 
+/** Why an item can have no text, for the notes that report one without it. */
+export const NO_TEXT_REASON = PRIVATE
+  ? ""
+  : " (the public dataset carries text only where the source is public on islam.zmo.de)";
+
 /** The coverage clause of the research prompts' disclosure rule. */
 export const FULLTEXT_PROMPT_RULE = PRIVATE
   ? "this server reads the private full mirror, where nearly every article carries OCR, but OCR errors still " +

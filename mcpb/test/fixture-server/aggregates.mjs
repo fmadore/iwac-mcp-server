@@ -69,7 +69,7 @@ export async function aggregateChecks({ call, fail }) {
       // Pipe-split: 'Pèlerinage|Religion' must count once for each half.
       const ramadan = p.values?.find((v) => v.value === "Ramadan");
       if (ramadan?.count !== 2) return `Ramadan should appear twice, got ${JSON.stringify(ramadan)}`;
-      if (!String(p.note ?? "").includes("multi-valued")) return "multi-valued fields must disclose double counting";
+      if (!/counts of all values sum to \d+, over 6 items/.test(p.note ?? "")) return `multi-valued fields must disclose double counting: ${p.note}`;
       return null;
     },
   });

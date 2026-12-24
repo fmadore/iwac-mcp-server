@@ -69,7 +69,7 @@ export async function withFixtureScope(run) {
  * Run a test against a private copy of the fixtures with some subsets edited.
  * `edits` maps a subset to a function that changes its table, always named
  * `edited`; `run` gets a connected client and, for each edited subset in turn,
- * the connection holding its table.
+ * the connection holding its table. A subset whose edit is null is removed.
  */
 export async function withEditedFixtures(edits, run) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "iwac-edited-fixtures-"));
@@ -77,6 +77,10 @@ export async function withEditedFixtures(edits, run) {
   try {
     await fs.cp(new URL("./fixtures/", import.meta.url), directory, { recursive: true });
     for (const [subset, edit] of Object.entries(edits)) {
+      if (!edit) {
+        await fs.rm(path.join(directory, subset), { recursive: true });
+        continue;
+      }
       const db = await DuckDBInstance.create(":memory:");
       const conn = await db.connect();
       open.push({ db, conn });

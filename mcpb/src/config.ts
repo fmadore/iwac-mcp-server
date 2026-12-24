@@ -182,6 +182,10 @@ export const config = {
   // long-running server (the HTTP endpoint, a desktop session left open)
   // otherwise serves the data it started with until it is restarted.
   refreshIntervalMs: parseRefreshHours(envString("IWAC_REFRESH_HOURS")) * 3_600_000,
+  // Keep the folded text of articles and publications in memory, so a keyword
+  // takes a fraction of a second instead of several (tools/shared/foldedText.ts).
+  // Costs ~185 MB; false suits a machine that cannot spare it.
+  textCache: parseBool(envString("IWAC_TEXT_CACHE"), true),
   semanticSearchEnabled: parseBool(envString("IWAC_SEMANTIC_SEARCH_ENABLED"), true),
   // Record MCP spans and duration metrics through the global OpenTelemetry API
   // (SDK 2.5's `openTelemetry` option). A no-op until the operator registers an

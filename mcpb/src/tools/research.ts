@@ -4,14 +4,15 @@ import { structuredResult, viewResult } from "./shared/results.js";
 import { z } from "zod";
 import { ALL_SUBSETS, type Subset } from "../config.js";
 import type { ComparisonRow, ComparisonSelection } from "../viewContract.js";
-import { ensureView, q, query, queryScalarSingle, viewName } from "../db.js";
-import { aggregateFilters, filterInputs, withScope } from "./aggregates/shared.js";
+import { type Bindable, ensureView, q, query, queryScalarSingle, viewName } from "../db.js";
+import { filterInputs, type SelectionFilters, selectionFilters, selectionTerms, withScope } from "./aggregates/shared.js";
 import { bodyColumn, embeddingColumn } from "./shared/research.js";
-import { colsFor, TITLE_COL } from "./shared/fields.js";
+import { colsFor, labelledBy, TITLE_COL } from "./shared/fields.js";
 import { canonicalUrl } from "./shared/urls.js";
-import { keywordTerms, sourceYears } from "./shared/filters.js";
+import { keywordFilter, sourceYears } from "./shared/filters.js";
+import { unevenTextNote } from "./shared/textCoverage.js";
 import { MAX_INPUT_STRING_CHARS, overlongString } from "./shared/limits.js";
-import { annotate, errorResult, type Server } from "./_shared.js";
+import { annotate, errorResult, familyNames, joinNotes, type Server } from "./_shared.js";
 import { CHARTS_UI_META } from "./appUi.js";
 import { SENTIMENT_MODELS, sentimentCols } from "./shared/sentiment.js";
 import { concordanceContexts } from "./research/concordance.js";
@@ -38,6 +39,9 @@ const output = z.object({
   limit: z.number().optional(),
   has_more: z.boolean().optional(),
   mode: z.string().optional(),
+  /** Concordance only: how many of total_matches have the keyword in their body text, which are the ones listed. */
+  listed_matches: z.number().optional(),
+  sentiment_model: z.string().optional(),
   source_field: z.string().optional(),
   metrics: rowSchema.optional(),
   selections: z.array(rowSchema).optional(),
@@ -48,7 +52,7 @@ const output = z.object({
   temporal: rowSchema.optional(),
 });
 const whereSql = (where: string[]) => (where.length ? where.join(" AND ") : "TRUE");
-const count = async (v: string, f: ReturnType<typeof aggregateFilters>) =>
+const count = async (v: string, f: SelectionFilters) =>
   Number(await queryScalarSingle(`SELECT COUNT(*) FROM ${v} WHERE ${whereSql(f.where)}`, f.params));
 
 /**
@@ -64,8 +68,16 @@ export function exportUri(mode: ExportMode, subset: Subset, selection: Record<st
   return `iwac://export/${mode}/${subset}/${Buffer.from(JSON.stringify(selection)).toString("base64url")}`;
 }
 
+/** A selection narrowed to the items whose body text holds one of its terms: the ones a concordance can show. */
+function withTermInBody(subset: Subset, schema: Set<string>, f: SelectionFilters, terms: string[], body: string): SelectionFilters {
+  const inBody: string[] = [];
+  const params: Bindable[] = [...f.params];
+  for (const term of terms) keywordFilter(subset, schema, inBody, params, term, [body]);
+  return { ...f, where: [...f.where, `(${inBody.join(" OR ")})`], params };
+}
+
 /** The citation rows of one export page, ids namespaced and URLs filled in. */
-async function exportRows(subset: Subset, schema: Set<string>, v: string, f: ReturnType<typeof aggregateFilters>, limit: number, offset: number) {
+async function exportRows(subset: Subset, schema: Set<string>, v: string, f: SelectionFilters, limit: number, offset: number) {
   const rows = await query(
     `SELECT ${citationProjection(subset, schema)} FROM ${v} WHERE ${whereSql(f.where)} ORDER BY ${schema.has("pub_date") ? "pub_date DESC NULLS LAST, " : ""}"o:id" LIMIT ? OFFSET ?`,
     [...f.params, limit, offset],
@@ -134,13 +146,13 @@ function registerExportResource(server: Server): void {
         const selected = subset as Subset;
         const schema = await ensureView(selected),
           v = viewName(selected);
-        const f = aggregateFilters(selected, schema, parsed.data);
+        const f = await selectionFilters(selected, schema, parsed.data);
         if (f.err) throw new ProtocolError(INVALID_PARAMS, String(f.err.error));
         const total = await count(v, f);
         if (total > EXPORT_LINK_MAX)
           throw new ProtocolError(INVALID_PARAMS, `The selection now holds ${total} items, over the ${EXPORT_LINK_MAX}-item export limit`);
         const rows = await exportRows(selected, schema, v, f, EXPORT_LINK_MAX, 0);
-        const exported = researchExport(mode as ExportMode, selected, rows, f.echo, { offset: 0, limit: rows.length, total_matches: total });
+        const exported = researchExport(mode as ExportMode, selected, rows, f.echo, { offset: 0, limit: rows.length, total_matches: total }, await familyNames());
         return {
           contents: [
             { uri: uri.href, mimeType: exported.mime_type, text: exported.content },
@@ -187,7 +199,10 @@ export function registerResearchTools(server: Server): void {
       const subset = mode === "aliases" ? "index" : requested;
       const schema = await ensureView(subset),
         v = viewName(subset);
-      const f = aggregateFilters(subset, schema, selection);
+      // Citations and names read the authority index. Reading it whatever the
+      // mode gives a selection's pages, manifest and exports one snapshot id.
+      const families = await familyNames();
+      const f = await selectionFilters(subset, schema, selection);
       if (f.err) return errorResult(f.err);
       // Compare mode reads A's total from its own scoped metrics below, so it
       // skips this unscoped count, which would run A's keyword one more time.
@@ -202,7 +217,7 @@ export function registerResearchTools(server: Server): void {
         const file = exportFile(mode, subset, "all");
         const result = structuredResult({
           ...base, view: "records" as const, mode, rows: [], export: { ...file, uri, items: total },
-          note: "The linked file holds the whole selection, read when the resource is opened; its manifest records the snapshot it was read from.",
+          note: joinNotes(f.note, "The linked file holds the whole selection, read when the resource is opened; its manifest records the snapshot it was read from."),
         });
         return {
           ...result,
@@ -214,13 +229,17 @@ export function registerResearchTools(server: Server): void {
       }
       if (isExportMode(mode)) {
         const rows = await exportRows(subset, schema, v, f, limit, offset);
-        const exported = researchExport(mode, subset, rows, f.echo, { offset, limit, total_matches: total });
+        const exported = researchExport(mode, subset, rows, f.echo, { offset, limit, total_matches: total }, families);
         if (Buffer.byteLength(JSON.stringify(exported), "utf8") > 64_000)
           return errorResult({ error: "Export page exceeds 64 kB; reduce limit or narrow selection" });
         return chartResult({
           ...base, view: "records", mode, rows: rows.map(({ id, url, title, date }) => ({ id: String(id), url: String(url), ...(title ? { title: String(title) } : {}), ...(date ? { date: String(date) } : {}) })),
           offset, limit, has_more: offset + rows.length < total, export: exported,
-          note: "Export contains this page only. Keep its manifest, and verify matching snapshot IDs when combining pages. Missing citation fields are omitted; author names are literal.",
+          note: joinNotes(
+            f.note,
+            "Export contains this page only. Keep its manifest, and verify matching snapshot IDs when combining pages." +
+              (mode === "manifest" ? "" : " Missing citation fields are omitted, and a name is split only where the authority index records the family name."),
+          ),
         });
       }
       const body = bodyColumn(subset, schema);
@@ -237,22 +256,20 @@ export function registerResearchTools(server: Server): void {
         // Keep pages within the tool-response budget, and echo the applied page
         // size so clients advance by it without skipping unreturned records.
         const pageLimit = mode === "concordance" ? Math.min(limit, 20) : limit;
+        const terms = selectionTerms(selection);
+        const listed: SelectionFilters = mode === "concordance" && body ? withTermInBody(subset, schema, f, terms, body) : f;
+        const listedTotal = listed === f ? total : await count(v, listed);
         const projection = colsFor(subset, schema, "summary");
         const rows = await query(
-          `SELECT ${projection}${mode === "concordance" ? `, ${q(body ?? "")} AS context_text` : ""} FROM ${v} WHERE ${whereSql(f.where)} ORDER BY ${schema.has("pub_date") ? "pub_date DESC NULLS LAST, " : ""}"o:id" LIMIT ? OFFSET ?`,
-          [...f.params, pageLimit, offset],
+          `SELECT ${projection}${mode === "concordance" ? `, ${q(body ?? "")} AS context_text` : ""} FROM ${v} WHERE ${whereSql(listed.where)} ORDER BY ${schema.has("pub_date") ? "pub_date DESC NULLS LAST, " : ""}"o:id" LIMIT ? OFFSET ?`,
+          [...listed.params, pageLimit, offset],
         );
         for (const r of rows) {
           const localId = String(r.id);
           r.id = `${subset}:${localId}`;
           r.url ||= canonicalUrl(localId);
           if (mode === "concordance") {
-            // The contexts follow the selection's own matching rule
-            // (aggregateFilters): aliases are whole-phrase alternatives,
-            // otherwise each required term gets its contexts.
-            const terms = selection.keyword_aliases?.length
-              ? [selection.keyword ?? "", ...selection.keyword_aliases]
-              : keywordTerms(selection.keyword, selection.keyword_mode);
+            // Each term the selection matches gets its contexts.
             Object.assign(r, concordanceContexts(String(r.context_text ?? ""), terms, body ?? ""));
             delete r.context_text;
           }
@@ -261,21 +278,29 @@ export function registerResearchTools(server: Server): void {
           ...base,
           view: mode === "aliases" ? "aliases" : "records",
           mode,
+          ...(mode === "concordance" ? { listed_matches: listedTotal } : {}),
+          ...labelledBy(rows),
           rows,
           offset,
           limit: pageLimit,
-          has_more: offset + rows.length < total,
-          note:
+          has_more: offset + rows.length < listedTotal,
+          note: joinNotes(
+            f.note,
             mode === "aliases"
               ? "Alternate titles are authority suggestions. Choose a term explicitly; expansions can change recall and meaning."
               : mode === "concordance"
-                ? "Pages contain at most 20 items and three accent-insensitive literal contexts per item; match_count sums distinct folded terms. UTF-16 source offsets and SHA-256 identify stored text; offsets are omitted when NFC normalization changes the source. Metadata-only hits may have no context."
+                ? joinNotes(
+                    listedTotal < total &&
+                      `${total - listedTotal} of the ${total} matching items are not listed: the keyword is in their title, tags or summary, and not in a text that can be read here. mode=items lists all ${total}.`,
+                    "Pages contain at most 20 items and three accent-insensitive literal contexts per item; match_count sums distinct folded terms. UTF-16 source offsets and SHA-256 identify stored text; offsets are omitted when NFC normalization changes the source.",
+                  )
                 : "Ordered by stored date descending, then stable item ID. Open an item for text and canonical citation.",
+          ),
         });
       }
       if (mode === "compare") {
         if (!comparison) return errorResult({ error: "Compare requires a second selection in comparison" });
-        const b = aggregateFilters(subset, schema, comparison);
+        const b = await selectionFilters(subset, schema, comparison);
         if (b.err) return errorResult(b.err);
         // Each side's keyword is evaluated once, into a scope table, rather than
         // by every query below (overlap, metrics, three distributions, timeline).
@@ -345,7 +370,11 @@ export function registerResearchTools(server: Server): void {
                 selections,
                 overlap,
                 temporal: await comparisonTimeline(subset, schema, v, selection, comparison, sa, sb),
-                note: "Rows are cells (selection × category), ordered by combined category count; page on with offset. Shares use each selection's entire base, including missing values. Categories use stored labels (pipe-joined countries remain one category). Selections can overlap; differences are descriptive, not causal.",
+                note: joinNotes(
+                  f.note && `A: ${f.note}`,
+                  b.note && `B: ${b.note}`,
+                  "Rows are cells (selection × category), ordered by combined category count; page on with offset. Shares use each selection's entire base, including missing values. Categories use stored labels (pipe-joined countries remain one category). Selections can overlap; differences are descriptive, not causal.",
+                ),
               },
               cells,
               chartCap < 0 ? cells.length : chartCap,
@@ -372,7 +401,7 @@ export function registerResearchTools(server: Server): void {
               embedded: embedding && schema.has(embedding) ? embedding : "unavailable",
               scored: scoredCols,
             },
-            note: "Cells count archived items, body-text availability, nonempty embeddings and at least one model polarity score, largest first; page on with offset. Availability does not certify OCR or vector quality. Missing dates are explicit; absent cells mean no archived records, not no historical activity. Availability is null when a column is unavailable. Known publication lifetimes are not inferred from archival gaps.",
+            note: joinNotes(f.note, "Cells count collection items, body-text availability, nonempty embeddings and at least one model polarity score, largest first; page on with offset. Availability does not certify OCR or vector quality. Missing dates are explicit; an absent cell means no item in the collection, not no historical activity. Availability is null when a column is unavailable. Known publication lifetimes are not inferred from gaps in the collection."),
           },
           rows.map((row) => ({
             source: String(row.source), year: String(row.year), total: Number(row.total),
@@ -399,7 +428,11 @@ export function registerResearchTools(server: Server): void {
         {
           ...base,
           view: "attention",
-          note: "Publication-country metadata × mentioned place tags, not routes, migration or information flows. A multi-tagged item can occur in several cells. Denominator is all selected items tagged with that origin country. Cells are ordered by count; page on with offset.",
+          note: joinNotes(
+            f.note,
+            selection.keyword && (await unevenTextNote(subset, schema, ["country"], f.others)),
+            "Publication-country metadata × mentioned place tags, not routes, migration or information flows. A multi-tagged item can occur in several cells. Denominator is all selected items tagged with that origin country. Cells are ordered by count; page on with offset.",
+          ),
         },
         rows.map((row) => ({ origin: String(row.origin), destination: String(row.destination), count: Number(row.count), denominator: Number(row.denominator) })),
         200,

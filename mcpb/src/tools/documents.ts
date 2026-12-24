@@ -7,12 +7,13 @@ import {
   countryParam,
   detailResult,
   errorResult,
+  itemId,
   allTermsFilter,
   pipeValueFilterIfExists,
-  pubDateOrder,
+  rankedKeyword,
   resolveLimit,
   runListQuery,
-  TEXT_COLS,
+  searchOrder,
   textOffsetParam,
   textResult,
   toolMeta,
@@ -25,10 +26,10 @@ export function registerDocumentTools(server: Server): void {
   server.registerTool(
     "search_documents",
     {
-      ...toolMeta("Search archival documents"),
+      ...toolMeta("Search documents"),
       description:
-        "Search the small archival-documents subset (~26 items: Islamic association reports, flyers, project " +
-        "documents — mostly Burkina Faso). Documents are French; English terms match only the English AI description. Most have OCR text and an AI description. Call with no arguments to list all.",
+        "Search the small documents subset (under 50: reports, minutes and flyers of Islamic associations, decrees, project " +
+        "papers; mostly Burkina Faso). Documents are French; English terms match only the English AI description. `limit: 50` alone lists them all.",
       inputSchema: z.strictObject({
         keyword: z.string().optional().describe('Concept keyword; every word must occur in the title, OCR, French/English AI descriptions or subject; "quote" a phrase'),
         country: countryParam({ nigeria: true, note: "Corpus is mostly Burkina Faso/Togo/Benin" }),
@@ -45,7 +46,7 @@ export function registerDocumentTools(server: Server): void {
       const where: string[] = [];
       const params: Bindable[] = [];
 
-      const keywordError = allTermsFilter(schema, where, params, TEXT_COLS.documents, args.keyword);
+      const keywordError = allTermsFilter("documents", schema, where, params, args.keyword);
       if (keywordError) return errorResult({ error: keywordError });
       pipeValueFilterIfExists(schema, where, params, "country", country.canonical);
 
@@ -55,7 +56,7 @@ export function registerDocumentTools(server: Server): void {
           where,
           params,
           cols: colsFor("documents", schema, "summary"),
-          orderBy: pubDateOrder(schema),
+          order: searchOrder("documents", schema, undefined, await rankedKeyword("documents", args.keyword)),
           limit,
           offset,
         }),
@@ -69,11 +70,11 @@ export function registerDocumentTools(server: Server): void {
     {
       ...toolMeta("Get document details"),
       description:
-        "Get one archival document (by id): full metadata, AI description, and OCR text, in 25k-char parts " +
+        "Get one document (by id): full metadata, AI description, and OCR text, in 25k-char parts " +
         "(follow `next_offset`). Pass a `keyword` to get ~2000-char excerpts around each match instead, " +
         "useful for long documents.",
       inputSchema: z.strictObject({
-        document_id: z.number().int(),
+        document_id: itemId("documents"),
         keyword: z
           .string()
           .optional()

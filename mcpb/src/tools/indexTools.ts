@@ -3,6 +3,7 @@ import { ensureView, getById, q, selectList, type Bindable } from "../db.js";
 import {
   canonicalUrlSql,
   capOffset,
+  closeIndexNames,
   colsFor,
   COUNTRIES,
   countryParam,
@@ -12,6 +13,7 @@ import {
   externalIdKey,
   INDEX_TYPES,
   indexFreqOrder,
+  itemId,
   EMPTY_KEYWORD_ERROR,
   keywordHasNoTerms,
   keywordTerms,
@@ -21,10 +23,12 @@ import {
   resolveLimit,
   runListQuery,
   sameAsField,
+  searchOrder,
   substringMatch,
   textResult,
   toolMeta,
   validateEnum,
+  withoutTitles,
   type Server,
 } from "./_shared.js";
 
@@ -62,50 +66,63 @@ export function registerIndexTools(server: Server): void {
       if (indexType.err) return errorResult(indexType.err);
       const limit = resolveLimit(args.limit, 20, 100);
       const offset = capOffset(args.offset);
+      const terms = keywordTerms(args.keyword);
+      if (terms.length > MAX_KEYWORD_TERMS)
+        return errorResult({ error: `A keyword matches at most ${MAX_KEYWORD_TERMS} terms; quote a phrase or narrow it` });
+      if (keywordHasNoTerms(args.keyword, terms)) return errorResult({ error: EMPTY_KEYWORD_ERROR });
+      const idFilter = externalIdFilter(schema, externalIdKey(args.keyword));
+      if (!schema.has("Titre") && !schema.has("Titre alternatif") && !idFilter) {
+        return errorResult({ error: "The index subset has no title columns in this dataset revision" });
+      }
       // Asymmetric on purpose: the canonical title must contain every term of
       // the keyword ("Dahomey" finds "Bénin (Dahomey)"-style entries, "Niasse
       // Ibrahim" finds "Ibrahim Niasse"), while alternate titles are a
       // pipe-separated controlled list matched whole so a partial alias never
       // drags in unrelated entries.
-      const terms = keywordTerms(args.keyword);
-      if (terms.length > MAX_KEYWORD_TERMS)
-        return errorResult({ error: `A keyword matches at most ${MAX_KEYWORD_TERMS} terms; quote a phrase or narrow it` });
-      if (keywordHasNoTerms(args.keyword, terms)) return errorResult({ error: EMPTY_KEYWORD_ERROR });
-      const namePredicates: string[] = [];
-      const params: Bindable[] = [];
-      // A blank keyword keeps matching every entry, as the bare substring did.
-      const titleTerms = (terms.length ? terms : [""]).map(substringMatch);
-      if (schema.has("Titre")) {
-        namePredicates.push(`(${titleTerms.map((term) => term.sql(q("Titre"))).join(" AND ")})`);
-        for (const term of titleTerms) params.push(term.param);
-      }
-      if (schema.has("Titre alternatif")) {
-        namePredicates.push(pipeValueEquals(q("Titre alternatif")));
-        params.push(args.keyword.replace(/["“”„«»]/g, "").trim());
-      }
-      // An identifier is matched exactly against its own column and OR-ed in, so
-      // it adds the one record it names without disturbing title matching.
-      const idFilter = externalIdFilter(schema, externalIdKey(args.keyword));
-      if (idFilter) {
-        namePredicates.push(idFilter.sql);
-        params.push(idFilter.param);
-      }
-      if (namePredicates.length === 0) {
-        return errorResult({ error: "The index subset has no title columns in this dataset revision" });
-      }
-      const where: string[] = [`(${namePredicates.join(" OR ")})`];
-      equalsFilterIfExists(schema, where, params, "Type", indexType.canonical);
-      return textResult(
-        await runListQuery({
+      const find = (keyword: string) => {
+        const words = keywordTerms(keyword);
+        const namePredicates: string[] = [];
+        const params: Bindable[] = [];
+        // A blank keyword keeps matching every entry, as the bare substring did.
+        const titleTerms = (words.length ? words : [""]).map(substringMatch);
+        if (schema.has("Titre")) {
+          namePredicates.push(`(${titleTerms.map((term) => term.sql(q("Titre"))).join(" AND ")})`);
+          for (const term of titleTerms) params.push(term.param);
+        }
+        if (schema.has("Titre alternatif")) {
+          namePredicates.push(pipeValueEquals(q("Titre alternatif")));
+          params.push(keyword.replace(/["“”„«»]/g, "").trim());
+        }
+        // An identifier is matched exactly against its own column and OR-ed in, so
+        // it adds the one record it names without disturbing title matching.
+        if (idFilter) {
+          namePredicates.push(idFilter.sql);
+          params.push(idFilter.param);
+        }
+        const where: string[] = [`(${namePredicates.join(" OR ")})`];
+        equalsFilterIfExists(schema, where, params, "Type", indexType.canonical);
+        return runListQuery({
           subset: "index",
           where,
           params,
           cols: colsFor("index", schema, "summary"),
-          orderBy: indexFreqOrder(schema),
+          order: searchOrder("index", schema, undefined, { terms: words }),
           limit,
           offset,
-        }),
-      );
+        });
+      };
+      const env = await find(args.keyword);
+      if (env.total_matches > 0 || idFilter) return textResult(env);
+      const name = withoutTitles(args.keyword);
+      if (name) {
+        const untitled = await find(name);
+        if (untitled.total_matches > 0) {
+          untitled.note = `No entry is named "${args.keyword.trim()}"; these match "${name}", without the title.`;
+          return textResult(untitled);
+        }
+      }
+      const close = await closeIndexNames(schema, args.keyword, indexType.canonical);
+      return textResult(close.length ? { ...env, did_you_mean: { keyword: close } } : env);
     },
   );
 
@@ -116,9 +133,9 @@ export function registerIndexTools(server: Server): void {
       ...toolMeta("Get index entry details"),
       description:
         "Get full details of an authority index record (person, place, organisation, event, subject) by id " +
-        "(raw dataset columns, French names — Titre, Prénom, Coordonnées…), plus `url` and `same_as`: its Wikidata, " +
+        "(raw dataset columns with French names: Titre, Prénom, Coordonnées…), plus `url` and `same_as`: its Wikidata, " +
         "ORCID and OpenAlex URLs where curated.",
-      inputSchema: z.strictObject({ entry_id: z.number().int() }),
+      inputSchema: z.strictObject({ entry_id: itemId("index") }),
     },
     async ({ entry_id }) => {
       const schema = await ensureView("index");
@@ -140,13 +157,17 @@ export function registerIndexTools(server: Server): void {
   );
 
   // === list_subjects / list_locations / list_persons =======================
-  registerIndexListTool(server, "list_subjects", "Sujets", "curated subject tags (sujets / themes)", false, 50, 200);
-  registerIndexListTool(server, "list_locations", "Lieux", "geographic locations and places (lieux)", true, 50, 200);
-  registerIndexListTool(server, "list_persons", "Personnes", "persons and public figures (personnes)", true, 50, 200);
+  // Events are tags like any theme: a list of Sujets alone left out Tabaski and
+  // Aïd el-Fitr, which over 2,300 articles carry.
+  registerIndexListTool(
+    server, "list_subjects", ["Sujets", "Événements"], "the curated subject tags (themes, and events such as Tabaski)", false, 50, 200,
+  );
+  registerIndexListTool(server, "list_locations", ["Lieux"], "geographic locations and places (lieux)", true, 50, 200);
+  registerIndexListTool(server, "list_persons", ["Personnes"], "persons and public figures (personnes)", true, 50, 200);
 }
 
 // -----------------------------------------------------------------------------
-// Generic "list one index Type, ranked by frequency" tool
+// Generic "list the entries of some index Type, ranked by frequency" tool
 // -----------------------------------------------------------------------------
 
 interface IndexListArgs {
@@ -158,28 +179,27 @@ interface IndexListArgs {
 function registerIndexListTool(
   server: Server,
   name: "list_subjects" | "list_locations" | "list_persons",
-  indexType: string,
+  indexTypes: string[],
   englishLabel: string,
   withCountry: boolean,
   defaultLimit: number,
   maxLimit: number,
 ): void {
-  const typeLower = indexType.toLowerCase();
+  const typeLower = indexTypes.join(" and ").toLowerCase();
 
   // For the country-filtered lists, spell out the semantics that surprised testers:
   // the filter is "appears in records from country X", not "located in X", and the
   // frequency ranking is collection-wide, so foreign places (e.g. La Mecque) and
   // high-frequency entries from elsewhere legitimately appear under a country filter.
   const countrySemantics = withCountry
-    ? ` The optional 'country' filter selects entries that APPEAR IN records from that country ` +
-      `(mentioned-in, not located-in), ranked by collection-wide 'frequency' — so foreign and ` +
-      `cross-border entries can appear. Nigeria reaches only the few entries its references and ` +
-      `audiovisual records mention (frequency counts those, articles and publications).`
+    ? ` 'country' selects entries MENTIONED IN records from that country, not located there, so foreign ` +
+      `ones can appear; 'frequency' is collection-wide. Nigeria reaches only the few entries its ` +
+      `references and recordings mention.`
     : "";
 
   const meta = {
     ...toolMeta(`List ${typeLower} from the index`),
-    description: `List ${englishLabel} from the IWAC index, sorted by frequency (most-referenced first).${countrySemantics}`,
+    description: `List ${englishLabel} from the IWAC index, most frequent first.${countrySemantics}`,
   };
   const commonSchema = {
     limit: z.number().int().optional().describe(`Default ${defaultLimit}, max ${maxLimit}`),
@@ -195,8 +215,8 @@ function registerIndexListTool(
     if (!schema.has("Type")) {
       return errorResult({ error: "The index subset has no Type column in this dataset revision" });
     }
-    const where: string[] = [`${q("Type")} = ?`];
-    const params: Bindable[] = [indexType];
+    const where: string[] = [`${q("Type")} IN (${indexTypes.map(() => "?").join(", ")})`];
+    const params: Bindable[] = [...indexTypes];
     if (withCountry) {
       pipeValueFilterIfExists(schema, where, params, "countries", country.canonical);
     }
@@ -206,8 +226,8 @@ function registerIndexListTool(
       subset: "index",
       where,
       params,
-      cols: colsFor("index", schema, withCountry ? "listCountries" : "list"),
-      orderBy: indexFreqOrder(schema),
+      cols: colsFor("index", schema, withCountry ? "listCountries" : indexTypes.length > 1 ? "listTypes" : "list"),
+      order: indexFreqOrder(schema),
       limit,
       offset,
     });
@@ -230,7 +250,7 @@ function registerIndexListTool(
           ...commonSchema,
           country: countryParam({
             nigeria: true,
-            note: `Selects ${typeLower} MENTIONED IN records from that country, not entities located there`,
+            note: "Mentioned in, not located in",
           }),
         }),
       },

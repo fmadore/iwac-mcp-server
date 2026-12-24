@@ -25,6 +25,7 @@ export function countriesView(p: CountriesPayload): ViewResult {
       label: c.country ?? "(none)",
       value: c.article_count ?? 0,
       note: [
+        c.fulltext_percent === undefined ? null : `${c.fulltext_percent}% with full text`,
         c.newspaper_count ? `${fmtInt(c.newspaper_count)} newspapers` : null,
         c.date_range?.earliest ? `${c.date_range.earliest.slice(0, 4)}–${c.date_range.latest?.slice(0, 4)}` : null,
       ]
@@ -103,10 +104,11 @@ export function countriesView(p: CountriesPayload): ViewResult {
             "iwac-country-comparison.csv",
             "text/csv",
             csv([
-              ["country", "articles", "newspapers", "earliest", "latest", "articles_scored", ...labels],
+              ["country", "articles", "fulltext_percent", "newspapers", "earliest", "latest", "articles_scored", ...labels],
               ...rows.map((c, i) => [
                 c.country,
                 c.article_count,
+                c.fulltext_percent,
                 c.newspaper_count,
                 c.date_range?.earliest,
                 c.date_range?.latest,

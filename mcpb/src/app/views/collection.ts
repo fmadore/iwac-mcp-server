@@ -8,7 +8,7 @@ import type { CollectionPayload } from "../../viewContract.js";
 // census. Putting the two side by side is the point: 12,287 articles with 61%
 // full text is a different corpus from 12,287 articles.
 import { csv, empty, panels, type ViewResult } from "../shell.js";
-import { gauge, treemap } from "../svg.js";
+import { gauge, horizontalBar, treemap } from "../svg.js";
 import { fmtInt, fmtPct, sentence } from "../theme.js";
 
 export function collectionView(p: CollectionPayload): ViewResult {
@@ -22,6 +22,11 @@ export function collectionView(p: CollectionPayload): ViewResult {
   }
 
   const coverage = Object.entries(p.fulltext_coverage ?? {}).filter(([, c]) => (c.total ?? 0) > 0);
+  const { by_country = {}, by_decade = {} } = p.article_fulltext_percent ?? {};
+  const shares = [
+    { title: "Articles with full text, by decade", values: by_decade },
+    { title: "Articles with full text, by country", values: by_country },
+  ].filter(({ values }) => Object.keys(values).length > 1);
 
   return {
     title: p.collection_name ?? "Islam West Africa Collection",
@@ -54,6 +59,18 @@ export function collectionView(p: CollectionPayload): ViewResult {
               }),
             })),
             "small",
+          )
+        : "") +
+      (shares.length
+        ? panels(
+            shares.map(({ title, values }) => ({
+              title,
+              body: horizontalBar({
+                items: Object.entries(values).map(([label, value]) => ({ label, value })),
+                format: (v) => `${v}%`,
+                ariaLabel: title,
+              }),
+            })),
           )
         : ""),
     notes: [

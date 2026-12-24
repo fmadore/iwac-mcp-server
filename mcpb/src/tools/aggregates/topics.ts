@@ -5,7 +5,7 @@ import { ensureView, query, queryScalarSingle, viewName } from "../../db.js";
 import type { Subset } from "../../config.js";
 import { CHARTS_UI_META, VIEW } from "../appUi.js";
 import { COUNTRIES, emptySelectionNote, errorResult, joinNotes, limitSentence, resolveLimit, sourceYears, toolMeta, validateEnum, type Server } from "../_shared.js";
-import { AGG_SUBSETS, aggregateFilters, filterInputs, withScope } from "./shared.js";
+import { AGG_SUBSETS, filterInputs, selectionFilters, withScope } from "./shared.js";
 
 const TOPIC_OUTPUT = z.object({
   view: z.string(),
@@ -56,7 +56,7 @@ export function registerTopicsTools(server: Server): void {
         });
       }
 
-      const filters = aggregateFilters(subset, schema, { ...args, country: country.canonical });
+      const filters = await selectionFilters(subset, schema, { ...args, country: country.canonical });
       if (filters.err) return errorResult(filters.err);
       const { echo } = filters;
       return withScope(subset, filters, Boolean(args.keyword), async ({ where, params }) => {
@@ -203,7 +203,7 @@ export function registerTopicsTools(server: Server): void {
             ` and are not in the distribution.` +
             (payload.note ? ` ${payload.note}` : "");
         }
-        payload.note = joinNotes(await emptySelectionNote(subset, schema, total, args), payload.note);
+        payload.note = joinNotes(await emptySelectionNote(subset, schema, total, args), filters.note, payload.note);
         return viewOnly ? chartViewResult(payload, viewOnly) : chartResult(payload);
       });
     },

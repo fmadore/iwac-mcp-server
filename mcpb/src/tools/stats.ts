@@ -1,6 +1,7 @@
-import { aggregateFilters, filterInputs } from "./aggregates/shared.js";
+import { aggregateFilters, filterInputs, selectionFilters } from "./aggregates/shared.js";
 import { bodyColumn } from "./shared/research.js";
 import { dateInterval } from "./shared/filters.js";
+import { hasTextSql, textPercents, textShares, unevenTextNote } from "./shared/textCoverage.js";
 import type { ChartPayload, Coverage } from "../viewContract.js";
 import { chartResult } from "./shared/chartResults.js";
 import { viewResult } from "./shared/results.js";
@@ -30,6 +31,8 @@ import {
 // aggregates must NULLIF-guard or MIN() returns "" and the range collapses.
 const DATE_EXPR = `NULLIF(trim(CAST(pub_date AS VARCHAR)), '')`;
 
+const TEXT_PERCENT = (hasText: string) => `CAST(round(100.0 * COUNT(*) FILTER (WHERE ${hasText}) / COUNT(*)) AS INTEGER) AS fulltext_percent`;
+
 // Subsets get_temporal_distribution accepts: everything with a pub_date column.
 // (The index subset's first/last_occurrence mean something else entirely.)
 const TEMPORAL_SUBSETS = ["articles", "publications", "references", "documents", "audiovisual", "images"] as const;
@@ -57,6 +60,7 @@ const COLLECTION_STATS_OUTPUT = z.object({
   fulltext_coverage: z.record(z.string(), z.looseObject({})).optional(),
   fulltext_note: z.string().optional(),
   articles_by_country: z.record(z.string(), z.number()).optional(),
+  article_fulltext_percent: z.looseObject({}).optional(),
   newspaper_count: z.number().optional(),
   date_range: z.looseObject({ earliest: z.string(), latest: z.string() }).optional(),
 });
@@ -94,6 +98,7 @@ const TEMPORAL_OUTPUT = z.object({
   month_labels: z.record(z.string(), z.string()).optional(),
   normalize_by: z.string().optional(),
   denominators: z.record(z.string(), z.record(z.string(), z.number())).optional(),
+  share_percent: z.record(z.string(), z.record(z.string(), z.number())).optional(),
   denominator_filters: z.looseObject({}).optional(),
   distribution: z.record(z.string(), z.number()).optional(),
   distribution_by_group: z.record(z.string(), z.record(z.string(), z.number())).optional(),
@@ -113,16 +118,40 @@ const SERIES_CHAR_BUDGET = 28_000;
 type Series = Record<string, Record<string, number>>;
 
 /**
+ * Each bucket's count as a percentage of its denominator. A bucket with items
+ * and no match is a true 0; one without a denominator is left out. Shares under
+ * 1% keep two significant digits, so a small one is not rounded to nothing.
+ */
+export function sharePercent(counts: Series, denominators: Series): Series {
+  const percent = (count: number, base: number) => {
+    const share = (100 * count) / base;
+    return Number(share < 1 ? share.toPrecision(2) : share.toFixed(1));
+  };
+  return Object.fromEntries(
+    Object.entries(denominators).map(([group, bases]) => [
+      group,
+      Object.fromEntries(
+        Object.entries(bases).filter(([, base]) => base > 0).map(([bucket, base]) => [bucket, percent(counts[group]?.[bucket] ?? 0, base)]),
+      ),
+    ]),
+  );
+}
+
+/**
  * The model's copy of a grouped distribution too long for one answer: the
  * largest groups whole, the rest summed into one series so the counts still
  * total. Undefined when everything fits. The chart gets the full copy.
+ * `shares` is false when even one group and the rest leave no room for the
+ * percentages (sixty years of months, twice over, against their denominators).
  */
 export function foldSmallGroups(
   counts: Series,
   denominators: Series | undefined,
   budget = SERIES_CHAR_BUDGET,
-): { counts: Series; denominators?: Series; kept: number; others: number } | undefined {
-  const size = (...series: (Series | undefined)[]) => series.reduce((n, s) => n + (s ? JSON.stringify(s).length : 0), 0);
+): { counts: Series; denominators?: Series; kept: number; others: number; shares: boolean } | undefined {
+  const chars = (series: Series | undefined) => (series ? JSON.stringify(series).length : 0);
+  // The denominators count twice: the answer also gives a share for each.
+  const size = (c: Series, d: Series | undefined) => chars(c) + 2 * chars(d);
   const total = (name: string) => Object.values(counts[name] ?? {}).reduce((a, b) => a + b, 0);
   const names = [...new Set([...Object.keys(counts), ...Object.keys(denominators ?? {})])]
     .map((name) => ({ name, n: total(name) }))
@@ -148,7 +177,8 @@ export function foldSmallGroups(
   };
   for (let kept = names.length - 1; kept > 0; kept--) {
     const result = { counts: fold(counts, kept), ...(denominators ? { denominators: fold(denominators, kept) } : {}) };
-    if (kept === 1 || size(result.counts, result.denominators) <= budget) return { ...result, kept, others: names.length - kept };
+    const shares = size(result.counts, result.denominators) <= budget;
+    if (kept === 1 || shares) return { ...result, kept, others: names.length - kept, shares };
   }
   return undefined;
 }
@@ -160,9 +190,9 @@ export function registerStatsTools(server: Server): void {
     {
       ...toolMeta("Collection statistics"),
       description:
-        "Overall statistics for every IWAC subset, including `fulltext_coverage` — how many items in each " +
-        "subset actually carry searchable full text in this dataset: a keyword count is a full-text " +
-        "census only within that coverage.",
+        "Overall statistics for every IWAC subset, including `fulltext_coverage`: how many items carry searchable " +
+        "full text, and for articles the share by country and decade. A keyword count is a full-text census only " +
+        "within that coverage.",
       _meta: ENTRY_POINT_UI_META,
       inputSchema: z.strictObject({}),
       outputSchema: COLLECTION_STATS_OUTPUT,
@@ -178,16 +208,12 @@ export function registerStatsTools(server: Server): void {
         ALL_SUBSETS.map(async (s) => {
           try {
             const schema = await ensureView(s);
-            // Public visibility is a cheap coverage proxy for the public dataset.
-            // In the full mirror that flag still describes source visibility,
-            // so count actual non-empty OCR instead.
-            const hasFlag = config.privateDataset ? schema.has("OCR") : schema.has("OCR_is_public");
-            const predicate = config.privateDataset ? `length(trim(COALESCE("OCR", ''))) > 0` : '"OCR_is_public"';
+            const hasText = hasTextSql(schema);
             const row = await queryOne(
-              `SELECT COUNT(*) AS n${hasFlag ? `, COUNT(*) FILTER (WHERE ${predicate}) AS ft` : ""} FROM ${viewName(s)}`,
+              `SELECT COUNT(*) AS n${hasText ? `, COUNT(*) FILTER (WHERE ${hasText}) AS ft` : ""} FROM ${viewName(s)}`,
             );
             const n = Number(row?.n ?? 0);
-            const ft = hasFlag ? Number(row?.ft ?? 0) : null;
+            const ft = hasText ? Number(row?.ft ?? 0) : null;
             return [s, n, schema, ft, null] as const;
           } catch (err) {
             console.error(`[iwac] get_collection_stats: subset ${s} unavailable: ${(err as Error).message}`);
@@ -240,17 +266,20 @@ export function registerStatsTools(server: Server): void {
               fulltext_coverage: coverage,
               fulltext_note: config.privateDataset
                 ? "PRIVATE full mirror: coverage counts non-empty OCR, including restricted source content. Missing OCR may still limit keyword results."
-                : "This is the PUBLIC dataset: full text (OCR) ships only for items whose content is public on " +
-                  "islam.zmo.de, per item. Keyword search still reaches every item's title, subjects and AI " +
-                  "abstract, but the full-text half of a keyword match only covers the counts above — so report " +
-                  "keyword totals as a floor, not a corpus-wide census, and say so when the ratio matters.",
+                : "PUBLIC dataset: full text (OCR) ships only for items whose source is public on islam.zmo.de. A " +
+                  "keyword reaches every item's title, tags and AI abstract, but the text of the items counted above " +
+                  "only, so report keyword totals as a floor. That share differs widely by decade, country and " +
+                  "newspaper: compare those by subject tag, not by keyword.",
             }
           : {}),
       };
-      // Three independent scans of articles, run side by side. Results are
-      // assigned in a fixed order below, so the payload's key order does not
-      // depend on which query finishes first.
-      const [byCountry, newspaperCount, dateRow] = await Promise.all([
+      // Independent scans of articles, run side by side. Results are assigned
+      // in a fixed order below, so the payload's key order does not depend on
+      // which query finishes first.
+      const shares = (by: "country" | "decade") => (config.privateDataset ? [] : textShares("articles", schema, by));
+      const [textByCountry, textByDecade, byCountry, newspaperCount, dateRow] = await Promise.all([
+        shares("country"),
+        shares("decade"),
         schema.has("country")
           ? query(
               `SELECT country AS k, COUNT(*) AS c FROM ${viewName("articles")} WHERE NULLIF(trim(country), '') IS NOT NULL GROUP BY country ORDER BY c DESC, k`,
@@ -266,6 +295,8 @@ export function registerStatsTools(server: Server): void {
           : undefined,
       ]);
       if (byCountry) payload.articles_by_country = rowsToMap(byCountry);
+      if (textByCountry.length || textByDecade.length)
+        payload.article_fulltext_percent = { by_country: textPercents(textByCountry), by_decade: textPercents(textByDecade) };
       if (schema.has("newspaper")) payload.newspaper_count = Number(newspaperCount ?? 0);
       if (dateRow?.earliest) {
         payload.date_range = {
@@ -282,7 +313,8 @@ export function registerStatsTools(server: Server): void {
     "get_newspaper_stats",
     {
       ...toolMeta("Newspaper statistics"),
-      description: "Per-newspaper press outlet article counts and publication date ranges, filterable by country (journaux / media titles).",
+      description:
+        "Per-newspaper press outlet article counts, share with full text and publication date ranges, filterable by country (journaux / media titles).",
       _meta: CHARTS_UI_META,
       inputSchema: z.strictObject({
         country: countryParam(),
@@ -313,9 +345,11 @@ export function registerStatsTools(server: Server): void {
       const groupWhereSql = `WHERE ${[...where, `NULLIF(trim(newspaper), '') IS NOT NULL`].join(" AND ")}`;
       const hasDate = schema.has("pub_date");
       const dateCols = hasDate ? `, MIN(${DATE_EXPR}) AS earliest_date, MAX(${DATE_EXPR}) AS latest_date` : "";
+      const hasText = hasTextSql(schema);
+      const textCol = hasText ? `, ${TEXT_PERCENT(hasText)}` : "";
       const [rows, rawTotal] = await Promise.all([
         query(
-          `SELECT newspaper, country, COUNT(*) AS article_count${dateCols}
+          `SELECT newspaper, country, COUNT(*) AS article_count${textCol}${dateCols}
            FROM ${viewName("articles")} ${groupWhereSql}
            GROUP BY newspaper, country
            ORDER BY article_count DESC, newspaper, country`,
@@ -340,8 +374,8 @@ export function registerStatsTools(server: Server): void {
     {
       ...toolMeta("Compare countries"),
       description:
-        `Compare article counts, newspaper counts, date ranges, and ${DEFAULT_SENTIMENT_MODEL.id} polarity ` +
-        "across countries.",
+        `Compare article counts, share with full text, newspaper counts, date ranges, and ${DEFAULT_SENTIMENT_MODEL.id} ` +
+        "polarity across countries.",
       _meta: CHARTS_UI_META,
       inputSchema: z.strictObject({}),
       outputSchema: COUNTRY_COMPARISON_OUTPUT,
@@ -352,12 +386,14 @@ export function registerStatsTools(server: Server): void {
 
       const dateSel = schema.has("pub_date") ? `, MIN(${DATE_EXPR}) AS earliest, MAX(${DATE_EXPR}) AS latest` : "";
       const newsSel = schema.has("newspaper") ? ", COUNT(DISTINCT NULLIF(trim(newspaper), '')) AS newspaper_count" : "";
+      const hasText = hasTextSql(schema);
+      const textSel = hasText ? `, ${TEXT_PERCENT(hasText)}` : "";
       const polarityCol = sentimentCols(DEFAULT_SENTIMENT_MODEL).polarity;
       // The per-country summary and the polarity breakdown are independent
       // scans, so they run side by side.
       const [summary, polarityRows] = await Promise.all([
         query(`
-          SELECT country, COUNT(*) AS article_count${newsSel}${dateSel}
+          SELECT country, COUNT(*) AS article_count${textSel}${newsSel}${dateSel}
           FROM ${viewName("articles")}
           WHERE NULLIF(trim(country), '') IS NOT NULL
           GROUP BY country
@@ -390,6 +426,7 @@ export function registerStatsTools(server: Server): void {
           country: c,
           article_count: Number(r.article_count),
         };
+        if (hasText) rec.fulltext_percent = Number(r.fulltext_percent);
         if (schema.has("newspaper")) rec.newspaper_count = Number(r.newspaper_count);
         if (schema.has("pub_date") && r.earliest) {
           rec.date_range = {
@@ -420,7 +457,7 @@ export function registerStatsTools(server: Server): void {
     {
       ...toolMeta("Coverage over time"),
       description:
-        "Counts by Gregorian or Hijri year/month, or pooled lunar month. Group by country/newspaper. Partial dates and missing lunar dates are disclosed. normalize_by returns numerator counts and per-bucket denominators in the same country/outlet/date scope, removing thematic filters. Shares describe IWAC holdings.",
+        "Counts by Gregorian or Hijri year/month, or pooled lunar month. Group by country/newspaper. Partial dates and missing lunar dates are disclosed. normalize_by adds denominators and share_percent per bucket. Shares describe IWAC holdings. Keyword counts follow the uneven full text; counts by subject tag do not.",
       _meta: CHARTS_UI_META,
       inputSchema: z.strictObject({
         ...filterInputs(),
@@ -428,7 +465,7 @@ export function registerStatsTools(server: Server): void {
           .enum(["scope", "searchable"])
           .optional()
           .describe(
-            "Share per bucket in the same country/outlet/date scope; searchable restricts both counts to full text. Thematic filters are removed from the denominator.",
+            "scope: share of the items in the same country, outlet and dates, thematic filters aside; searchable: the same among items with full text, the fair base for a keyword",
           ),
         subset: z
           .string()
@@ -443,8 +480,8 @@ export function registerStatsTools(server: Server): void {
         calendar: z
           .string()
           .optional()
-          .describe("gregorian (default) | hijri — bucket by the Islamic (Umm al-Qura) calendar"),
-        group_by: z.string().optional().describe("country | newspaper — one distribution per group value"),
+          .describe("gregorian (default) | hijri: bucket by the Islamic (Umm al-Qura) calendar"),
+        group_by: z.string().optional().describe("country | newspaper: one distribution per value"),
       }),
       outputSchema: TEMPORAL_OUTPUT,
     },
@@ -488,14 +525,13 @@ export function registerStatsTools(server: Server): void {
         });
       }
 
-      const selected = aggregateFilters(subset, schema, { ...args, country: country.canonical });
+      const readsAll = args.normalize_by === "searchable";
+      const body = readsAll ? bodyColumn(subset, schema) : undefined;
+      if (readsAll && !body) return errorResult({ error: `No full-text column on ${subset}` });
+      const onlyText = body && `NULLIF(trim(CAST(${q(body)} AS VARCHAR)), '') IS NOT NULL`;
+      const selected = await selectionFilters(subset, schema, { ...args, country: country.canonical }, { onlyText });
       if (selected.err) return errorResult(selected.err);
       const { where, params, echo } = selected;
-      if (args.normalize_by === "searchable") {
-        const body = bodyColumn(subset, schema);
-        if (!body) return errorResult({ error: `No full-text column on ${subset}` });
-        where.push(`NULLIF(trim(CAST(${q(body)} AS VARCHAR)), '') IS NOT NULL`);
-      }
       // Gregorian buckets require the whole source-date interval to fit within
       // one bucket. A year-only record cannot be plotted as if it had a month.
       // Hijri buckets read the
@@ -599,6 +635,15 @@ export function registerStatsTools(server: Server): void {
       const notes: string[] = [];
       const emptyNote = await emptySelectionNote(subset, schema, payload.total_matches, args);
       if (emptyNote) notes.push(emptyNote);
+      if (selected.note) notes.push(selected.note);
+      if (args.keyword && !readsAll) {
+        // Lunar months are pooled across every year, so the decades cancel out.
+        const by = [...(granularity === "lunar_month" ? [] : ["decade" as const]), ...(groupBy ? [groupBy] : [])];
+        const uneven = await unevenTextNote(
+          subset, schema, by, selected.others, "compare with a subject tag, or among readable items with normalize_by=searchable",
+        );
+        if (uneven) notes.push(uneven);
+      }
       if (args.normalize_by) {
         const baselineExact = Object.fromEntries(
           Object.entries(args.exact ?? {}).filter(([k]) => k === "country" || k === "country_raw" || k === "newspaper"),
@@ -632,6 +677,7 @@ export function registerStatsTools(server: Server): void {
         }
         payload.normalize_by = args.normalize_by;
         payload.denominators = denominators;
+        payload.share_percent = sharePercent(groupBy ? grouped : { all: flat }, denominators);
         payload.denominator_filters = baseline.echo;
         notes.push(
           "Shares describe IWAC holdings, not population prevalence. The denominator retains country, outlet, dates and lunar filters, but removes thematic filters.",
@@ -645,14 +691,14 @@ export function registerStatsTools(server: Server): void {
       if (imprecise) {
         notes.push(
           `${imprecise} matching item(s) have dates too imprecise or otherwise unavailable for one ${hijri ? "Hijri" : "Gregorian"} ${granularity === "lunar_month" ? "month" : granularity} bucket ` +
-            "and are excluded from the distribution — they are absent from these counts, not zero.",
+            "and are excluded from the distribution: they are absent from these counts, not zero.",
         );
       }
       if (invalid) notes.push(`${invalid} matching item(s) have invalid or unsupported source dates and are excluded.`);
       if (granularity === "lunar_month") {
         notes.push(
           "Counts are pooled across all Hijri years, so this shows the lunar cycle, not a trend over time. " +
-            "It deliberately mixes Gregorian seasons — do not read it as seasonality.",
+            "It deliberately mixes Gregorian seasons: do not read it as seasonality.",
         );
       }
       let chartNote = "";
@@ -661,16 +707,26 @@ export function registerStatsTools(server: Server): void {
         // The chart is sent every group, so the sentence below would be untrue
         // there. Never empty: an empty string is dropped from the payload.
         chartNote = notes.join(" ") || "Every group is in the table and the CSV.";
+        const noShares = folded.denominators && !folded.shares;
         notes.unshift(
           `To fit one answer, only the ${folded.kept === 1 ? "largest group is" : `${folded.kept} largest groups are`} listed and the other ${folded.others} are summed as ` +
-            `"${OTHER_GROUPS}" (the chart's table and CSV have them all). Filter by ${groupBy}, or use granularity=year, for the rest.`,
+            `"${OTHER_GROUPS}"${noShares ? ", without percentages" : ""} (the chart's table and CSV have them all). ` +
+            `Filter by ${groupBy}, or use granularity=year, for the rest.`,
         );
       }
       if (notes.length) payload.note = notes.join(" ");
       if (!folded) return chartResult(payload);
       const { distribution_by_group, denominators } = payload;
       return viewResult(
-        { ...payload, distribution_by_group: folded.counts, ...(folded.denominators ? { denominators: folded.denominators } : {}) },
+        {
+          ...payload, distribution_by_group: folded.counts,
+          ...(folded.denominators
+            ? {
+                denominators: folded.denominators,
+                share_percent: folded.shares ? sharePercent(folded.counts, folded.denominators) : undefined,
+              }
+            : {}),
+        },
         { distribution_by_group, note: chartNote, ...(denominators ? { denominators } : {}) },
       );
     },

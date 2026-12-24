@@ -28,7 +28,7 @@ import {
   validateEnum,
   type Server,
 } from "../_shared.js";
-import { aggregateFilters, filterInputs } from "./shared.js";
+import { filterInputs, selectionFilters } from "./shared.js";
 import { embeddingColumn } from "../../embeddingContract.js";
 
 /**
@@ -204,7 +204,7 @@ export function registerSemanticTools(server: Server): void {
       const cap = resolveLimit(args.limit, 300, 2000);
       const limit = cap.value;
 
-      const filters = aggregateFilters(subset, schema, { ...args, country: country.canonical });
+      const filters = await selectionFilters(subset, schema, { ...args, country: country.canonical });
       if (filters.err) return errorResult(filters.err);
       const { where, params, echo } = filters;
       const embCol = q(embeddingCol);
@@ -281,6 +281,7 @@ export function registerSemanticTools(server: Server): void {
           points: [],
           note: joinNotes(
             await emptySelectionNote(subset, schema, total, args),
+            filters.note,
             "No usable embedding remains after validation in this selection.",
           ) as string,
         });
@@ -327,6 +328,7 @@ export function registerSemanticTools(server: Server): void {
           ...(colorBy ? { color_by: colorBy, groups } : {}),
           explained_variance: [round(explained[0]), round(explained[1])],
           note: joinNotes(
+            filters.note,
             colorBy === "subject" &&
               "An item has several subjects; it is coloured and counted under the one most frequent in this sample. Use get_field_distribution to count tags.",
             ranked.length > MAX_GROUPS &&

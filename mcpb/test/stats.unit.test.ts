@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { foldSmallGroups } from "../src/tools/stats.js";
+import { foldSmallGroups, sharePercent } from "../src/tools/stats.js";
 
 describe("foldSmallGroups", () => {
   const months = Array.from({ length: 24 }, (_, i) => `${2000 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}`);
@@ -26,5 +26,17 @@ describe("foldSmallGroups", () => {
     assert.deepEqual(Object.keys(folded?.denominators ?? {}), ["large", "(other groups)"]);
     assert.deepEqual(folded?.denominators?.["(other groups)"], series(13));
     assert.deepEqual(Object.keys(folded?.counts["(other groups)"] ?? {}), months);
+  });
+});
+
+describe("sharePercent", () => {
+  it("divides each bucket by its own base, and keeps a small share visible", () => {
+    assert.deepEqual(
+      sharePercent({ all: { 1995: 5, 1996: 1, 1997: 3 } }, { all: { 1995: 10, 1996: 4_000, 1998: 7, 1999: 0 } }),
+      { all: { 1995: 50, 1996: 0.025, 1998: 0 } },
+    );
+  });
+  it("counts a group without a match as 0 of its items", () => {
+    assert.deepEqual(sharePercent({}, { Togo: { 2001: 3 } }), { Togo: { 2001: 0 } });
   });
 });

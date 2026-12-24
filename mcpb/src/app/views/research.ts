@@ -42,10 +42,12 @@ export function recordsView(p: RecordsPayload): ViewResult {
     limit = Number(p.limit ?? 20);
   const filters = p.filters;
   const exported = p.export;
+  const total = Number(p.total_matches ?? 0);
+  const listed = Number(p.listed_matches ?? total);
   const lang = ` lang="${corpusLang(p.subset)}"`;
   return {
     title: aliases ? "Authority aliases" : p.mode === "concordance" ? "Keyword in context" : "Source items",
-    subtitle: `${fmtInt(Number(p.total_matches ?? 0))} matching · ${fmtInt(rows.length ? offset + 1 : 0)}–${fmtInt(offset + rows.length)}`,
+    subtitle: `${fmtInt(total)} matching${listed < total ? `, ${fmtInt(listed)} with the keyword in their text` : ""} · ${fmtInt(rows.length ? offset + 1 : 0)}–${fmtInt(offset + rows.length)}`,
     chips: filters,
     body: rows.length
       ? rows
@@ -95,11 +97,11 @@ export function recordsView(p: RecordsPayload): ViewResult {
               id: "context",
               label: "Show keyword contexts",
               run: (ctx: ViewContext) =>
+                // From its first page: it lists fewer items than this view does.
                 ctx.run("explore_corpus", {
                   mode: "concordance",
                   subset: p.subset,
                   selection: selectionFrom(filters),
-                  offset,
                   limit,
                 }),
             },
@@ -200,7 +202,7 @@ export function coverageView(p: CoveragePayload, options: Row): ViewResult {
     : empty("No coverage cells for this selection.");
   return {
     title: "Source coverage over time",
-    subtitle: `${fmtInt(Number(p.total_matches))} selected items · ${metric === "total" ? "archived counts" : `${metric} / archived items (%)`}`,
+    subtitle: `${fmtInt(Number(p.total_matches))} selected items · ${metric === "total" ? "item counts" : `${metric} / collection items (%)`}`,
     chips: p.filters,
     body: body + detailTable(p, ["source", "year", "total", "fulltext", "embedded", "scored"]),
     notes: [
@@ -274,7 +276,7 @@ export function comparisonView(p: ComparisonPayload): ViewResult {
   const yearly = (list: typeof series, extra: { height?: number; peak?: number } = {}): string =>
     columns({
       ...extra, categories: span.buckets, series: list, mode: "grouped", format: fmtShare,
-      ariaLabel: `${list.length > 1 ? "Two selections" : `Selection ${list[0]?.label}`} as a share of the archived corpus per year (%)`,
+      ariaLabel: `${list.length > 1 ? "Two selections" : `Selection ${list[0]?.label}`} as a share of the collection per year (%)`,
     });
   // Two bars a year need about ten pixels; on a phone each side gets a chart of
   // its own instead, on one scale.
@@ -284,8 +286,8 @@ export function comparisonView(p: ComparisonPayload): ViewResult {
     ? series.map((s) => `<h2>${esc(s.label)} — ${esc(clip(describe(s.label), 90))}</h2>${yearly([s], { height: 180, peak })}`).join("")
     : yearly(series) + key;
   const trend = temporal && span.buckets.length ? panels([{
-    title: `Share of the archived corpus per year (%)${split ? ", on one scale" : ""}`,
-    body: `${drawn}<details><summary>Yearly counts and denominators</summary>${table(["Selection", "Year", "Count", "Archived corpus", "Share"], temporal.rows.map((r) => [r.selection, r.year, r.count, r.denominator, r.share].map(cell)))}</details>`,
+    title: `Share of the collection per year (%)${split ? ", on one scale" : ""}`,
+    body: `${drawn}<details><summary>Yearly counts and denominators</summary>${table(["Selection", "Year", "Count", "Collection", "Share"], temporal.rows.map((r) => [r.selection, r.year, r.count, r.denominator, r.share].map(cell)))}</details>`,
   }]) : "";
   return {
     title: "Compare two selections",

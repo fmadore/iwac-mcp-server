@@ -70,11 +70,11 @@ restores the original literal query.
 | Mode / tool | Reading | Limits and denominator |
 | --- | --- | --- |
 | `items` | Paginated sources; click a title to read text and metadata | Stable stored-date/ID order; JSON/CSV describe the current page, not every match |
-| `concordance` | Up to three body-text contexts per matched item | Requires a keyword; metadata-only matches may have no body-text context |
-| `coverage` | Source × year heatmap: counts, body text, embeddings, annotations | Availability / archived records per cell; up to 400 populated cells, with omitted count |
+| `concordance` | Up to three body-text contexts per item whose text holds the keyword | Requires a keyword; `listed_matches` counts the items listed, and a note counts those matched by title, tag or abstract alone |
+| `coverage` | Source × year heatmap: counts, body text, embeddings, annotations | Availability / collected records per cell; up to 400 populated cells, with omitted count |
 | `compare` | Selection A and B on common category axes; source-reading buttons | Requires `comparison`; shares use each full base, including missing metadata; overlap is explicit; 40 combined categories |
 | `attention` | Publication country × mentioned place | Articles/publications only; optional share of the origin's selected items; 200 populated pairs |
-| `get_temporal_distribution` | Raw or normalized Gregorian/Hijri trends | `normalize_by: "scope"` uses archived items; `"searchable"` restricts numerator and denominator to available body text |
+| `get_temporal_distribution` | Raw or normalized Gregorian/Hijri trends | `normalize_by: "scope"` divides by the collected items, `"searchable"` restricts numerator and denominator to available body text; `share_percent` gives the result per bucket |
 | `get_sentiment_distribution` | Shared filters, chosen pair/scale, clickable agreement cells | Pair and panel populations are explicit; AI labels are annotations |
 | `manifest`, `csl_json`, `bibtex` | Pageable corpus/citation exports through `explore_corpus` | 1–50 items per page, selected IDs/URLs and source provenance; missing bibliographic fields are not invented |
 | `get_similar_items` | Cosine ranking and candidate chronology | Source plus its returned neighbours; a similarity score is not proof of a reprint |
@@ -96,7 +96,7 @@ percentages. Grouped lunar counts use one panel per group.
 
 Comparisons currently show country, newspaper and topic distributions where
 those columns exist, plus text/embedding/scoring coverage. Their temporal
-comparison uses one common archived-corpus denominator over the union of the
+comparison uses one common denominator, every collected item in the union of the
 two date windows; it returns raw counts, denominators, shares, and the disclosed
 year cap. Missing, invalid and multiyear dates are labelled separately. Pipe-joined country
 strings remain one category in comparison distributions. Attention splits country
@@ -212,11 +212,12 @@ articles with recognized labels from both models. Cohen's kappa includes the
 non-ordinal `Non applicable` category; quadratic weighted kappa excludes it and
 reports a separate `weighted_n`. Empty or degenerate marginal distributions have
 undefined kappa. Agreement measures consistency, not accuracy or confidence.
-Inline article labels carry `sentiment_model` so their scorer stays identifiable.
+A list of articles names the model behind its labels once, in `sentiment_model`.
 
 `mode:"concordance"` returns separate left/match/right contexts and body-field
 provenance. Original character offsets are included only when normalization has
-not changed source positions. Metadata-only matches are identified. JSON/CSV
+not changed source positions. Items matched only by their metadata are counted in
+a note rather than listed. JSON/CSV
 exports retain these contexts; a context cap is not a count of all occurrences.
 
 For exports, call `explore_corpus` with `mode:"manifest"`, `"csl_json"` or

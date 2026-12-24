@@ -9,6 +9,7 @@ import type { Subset } from "../config.js";
 import {
   colsFor,
   errorResult,
+  labelledBy,
   limitWarning,
   textResult,
   type FieldView,
@@ -88,6 +89,7 @@ export async function runSemanticSearchTool(opts: {
       ...limitWarning(limit),
       filters: opts.filtersEcho,
       ...(candidateIds ? { candidate_count: candidateIds.length } : {}),
+      ...labelledBy(results),
       results,
     });
   } catch (err) {

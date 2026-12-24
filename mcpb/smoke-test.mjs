@@ -27,9 +27,7 @@ const EXPECTED = {
   // or the masking pipeline moved, not that the server broke.
   // 2026-08-17 refresh: articles 12,356 -> 12,349 and with_fulltext 7,549 ->
   // 7,546 — a net withdrawal of 7 items, 3 of them public-OCR, so the share
-  // held at 61%. Publications did not move. The per-column coverage figures in
-  // references/tools-by-phase.md (LDA 12,234, embeddings 12,286, signed 9,664)
-  // predate the July refresh and still want re-measuring together.
+  // held at 61%. Publications did not move.
   //
   // 2026-08-31 refresh: articles 12,349 -> 13,397 with with_fulltext UNMOVED at
   // 7,546, so the share is now ~56%. The ~1,050 arrivals are metadata-only —
@@ -41,8 +39,11 @@ const EXPECTED = {
   // user-facing copies (INSTRUCTIONS in src/index.ts and its mirror in the
   // iwac-mcp skill) were brought to 7,546/13,397 the same day. They have since
   // stopped quoting counts, so this pin is the one place the figure lives.
+  //
+  // 2026-12-22 refresh: publications 1,298 -> 1,337. 48 issues gained public
+  // text (31 of Le Rendez-Vous, 12 of Al Minbar) and nine of Islam Info lost it.
   articlesWithFulltext: 7546,
-  publicationsWithFulltext: 1298,
+  publicationsWithFulltext: 1337,
 };
 
 assertFreshBuild();
@@ -190,8 +191,8 @@ await call("list_locations", { country: "Burkina Faso", limit: 3 });
 await call("list_persons", { limit: 3 });
 // NB: audiovisual descriptionAI is empty corpus-wide in the current revision
 // (0 of 1,771), so rows legitimately carry no description_ai key. `medium` (3
-// rows empty) and `media_url` (only the 47 deposited items carry one; the 1,724
-// harvested web videos link out through `URL` instead) are likewise empty for
+// rows empty) and `media_url` (one of the 47 deposited items has a recording
+// online; web videos link out through `URL` instead) are likewise empty for
 // individual items, and empty strings are dropped from responses — so assert
 // these across the page rather than on results[0]. Pinning them to the first row
 // made the check a hostage to pub_date DESC ordering, which turned a projection
@@ -205,12 +206,15 @@ await call("list_audiovisual", { limit: 5 }, {
     return null;
   },
 });
-// The deposited Nigerian recordings are the only ones with a media_url, and they
-// sort oldest — ask for them by country rather than hoping they land on page 1.
-await call("list_audiovisual", { country: "Nigeria", limit: 5 }, {
+// The deposited Nigerian recordings sort oldest: ask for them by country
+// rather than hoping they land on page 1. One has its recording online; the
+// others have a picture of the disc in that column, which is not a recording.
+await call("list_audiovisual", { country: "Nigeria", limit: 50 }, {
   check: (p) => {
     if (!(p.total_matches > 0)) return "the deposited Nigerian recordings have vanished from the subset";
-    if (!p.results?.some((r) => r.media_url)) return "list_audiovisual should expose media_url";
+    if (!p.results?.some((r) => r.media_url?.endsWith(".mp4"))) return "list_audiovisual should expose media_url";
+    if (p.results.some((r) => /[.]jpe?g$/i.test(r.media_url ?? ""))) return "a picture was offered as a recording";
+    if (!(p.results.filter((r) => r.has_transcription).length > 30)) return "the discs' transcriptions are not announced";
     return null;
   },
 });
@@ -267,7 +271,7 @@ if (avId) {
   await call("get_audiovisual", { audiovisual_id: Number(avId) }, {
     check: (p) => {
       if (!p.url) return "get_audiovisual missing IWAC URL";
-      if (!p.media_url) return "get_audiovisual missing media_url";
+      if (!p.transcription) return "get_audiovisual missing the transcription of a deposited disc";
       if (!p.medium) return "get_audiovisual missing medium";
       return null;
     },
@@ -925,6 +929,66 @@ await call("list_locations", { country: "Benin", limit: 3 }, {
     typeof p.note === "string" && p.note.includes("mentioned-in")
       ? null
       : "list_locations(country) should carry a mentioned-in semantics note",
+});
+
+// --- findability: what a researcher types against what the data stores --------
+// A tag answers to its usual names, with the same total and a note naming it.
+const tabaski = await call("search_articles", { subject: "Aïd al-Adha (Tabaski)", limit: 1 });
+await call("search_articles", { subject: "tabaski", limit: 1 }, {
+  check: (p) => {
+    if (!(p.total_matches > 0) || p.total_matches !== tabaski?.total_matches)
+      return `subject "tabaski" gives ${p.total_matches} articles, its full name ${tabaski?.total_matches}`;
+    return String(p.note).includes("Aïd al-Adha (Tabaski)") ? null : "the note should name the tag that was used";
+  },
+});
+// A keyword reaches tags and abstracts as well as text, best matches first.
+await call("search_articles", { keyword: "laïcité", limit: 5 }, {
+  check: (p) => {
+    if (p.order !== "relevance") return `a keyword search should be ordered by relevance, not ${p.order}`;
+    const named = p.results.filter((r) => /la[iï]cit/i.test(`${r.title} ${r.subject}`));
+    return named.length === 5 ? null : "the first results should carry the word in their title or tags";
+  },
+});
+// The theme table of the research guide is only useful while its tags exist.
+const guideTags = [
+  ...readFileSync(new URL("../.agents/skills/iwac-mcp/references/research-domains.md", import.meta.url), "utf8").matchAll(
+    /^\| (?!Theme|Country|---)[^|]+ \| ([^|]+) \| [^|]+ \|$/gm,
+  ),
+].flatMap(([, cell]) => [...cell.matchAll(/`([^`]+)`/g)].map(([, tag]) => tag));
+const storedTags = new Set();
+for (let offset = 0; ; ) {
+  const page = await call("list_subjects", { limit: 200, offset });
+  for (const r of page?.results ?? []) storedTags.add(r.title);
+  if (!page?.has_more) break;
+  offset = page.next_offset ?? offset + page.results.length;
+}
+const goneTags = guideTags.filter((tag) => !storedTags.has(tag));
+if (guideTags.length < 80) fail(`only ${guideTags.length} tags were read from the guide's theme table`);
+if (goneTags.length) fail(`the research guide names tags the index no longer has: ${goneTags.join(", ")}`);
+// The guide's model citation is copied as a pattern, so it has to be true.
+const model = readFileSync(new URL("../.agents/skills/iwac-mcp/SKILL.md", import.meta.url), "utf8").match(
+  /\[« (.+?) »\]\((https:\/\/islam\.zmo\.de\/[^)]+)\), \*(.+?)\*, \d+ \w+ (\d{4}), ([^.]+)\./,
+);
+if (!model) fail("SKILL.md no longer shows a model citation in the expected form");
+else {
+  const [, title, url, newspaper, year, country] = model;
+  await call("fetch", { id: url }, {
+    check: ({ title: stored, url: page, metadata: m }) =>
+      stored === title && page === url && m.newspaper === newspaper && m.country === country && m.date.startsWith(year)
+        ? null
+        : `the guide cites « ${title} », ${newspaper} ${year}, but ${url} is « ${stored} », ${m.newspaper} ${m.date}`,
+  });
+}
+// A client that receives only tools opens the guide through fetch.
+await call("fetch", { id: "skill://iwac-mcp/references/research-domains.md" }, {
+  check: (p) => (String(p.text).includes("Aïd al-Adha (Tabaski)") ? null : "fetch should return the guide file"),
+});
+// An exported article names the newspaper it appeared in.
+await call("explore_corpus", { mode: "bibtex", selection: { subject: "Hadj" }, limit: 3 }, {
+  check: (p) => {
+    const entries = String(p.export?.content ?? p.content ?? JSON.stringify(p));
+    return (entries.match(/journal(title)?\s*=/g) ?? []).length === 3 ? null : "each exported article should name its newspaper";
+  },
 });
 
 // --- semantic: registration is asserted against the tools list near the top.

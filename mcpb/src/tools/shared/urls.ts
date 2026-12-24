@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { ALL_SUBSETS, type Subset } from "../../config.js";
 import { ensureView, q, query, viewName } from "../../db.js";
 import { requestSignal } from "../../request.js";
@@ -161,6 +162,20 @@ export function parseItemRef(raw: string): ItemRef | null {
   }
   return segmentRef(value);
 }
+
+/**
+ * The id input of a get_* tool: a number, as published to the client. Results
+ * carry ids as strings, and `search` as `articles:28576`, so both are read
+ * too, as is a page URL that ends in the number.
+ */
+export const itemId = (subset: Subset) =>
+  z.preprocess(
+    (value) => {
+      const ref = typeof value === "string" ? parseItemRef(value) : null;
+      return ref?.kind === "id" && (ref.subset ?? subset) === subset && !ref.category && /^\d+$/.test(ref.id) ? Number(ref.id) : value;
+    },
+    z.number({ error: "Pass the item's number. `fetch` takes any id, identifier or item URL." }).int(),
+  );
 
 export interface ResolvedItem {
   subset: Subset;

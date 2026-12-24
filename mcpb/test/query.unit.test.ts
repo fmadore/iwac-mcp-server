@@ -125,7 +125,7 @@ describe("keywordFilter", () => {
     const schema = new Set(["title", "OCR"]);
     const where: string[] = [];
     const params: Bindable[] = [];
-    keywordFilter(schema, where, params, TEXT_COLS.articles, "charia");
+    keywordFilter("articles", schema, where, params, "charia");
     assert.equal(where.length, 1);
     assert.match(at(where, 0), /OR/);
     assert.deepEqual(params, ["%charia%", "%charia%"]); // descriptionAI absent
@@ -133,13 +133,13 @@ describe("keywordFilter", () => {
   it("escapes LIKE metacharacters in the keyword", () => {
     const where: string[] = [];
     const params: Bindable[] = [];
-    keywordFilter(new Set(["title"]), where, params, TEXT_COLS.articles, "100%_x");
+    keywordFilter("articles", new Set(["title"]), where, params, "100%_x");
     assert.deepEqual(params, ["%100\\%\\_x%"]);
     assert.match(at(where, 0), /ESCAPE/);
   });
   it("does nothing without a keyword", () => {
     const where: string[] = [];
-    keywordFilter(new Set(["title"]), where, [], TEXT_COLS.articles, undefined);
+    keywordFilter("articles", new Set(["title"]), where, [], "");
     assert.equal(where.length, 0);
   });
 });
@@ -149,15 +149,15 @@ describe("tokenizedWhere (unified search)", () => {
     const schema = new Set(["title", "OCR"]);
     const where: string[] = [];
     const params: Bindable[] = [];
-    assert.equal(tokenizedWhere(schema, ["title", "OCR", "descriptionAI"], "pèlerinage Mecque", where, params), true);
+    assert.equal(tokenizedWhere("articles", schema, ["title", "OCR", "descriptionAI"], "pèlerinage Mecque", where, params), true);
     assert.equal(where.length, 2); // one clause per token
     assert.equal(params.length, 4); // two present columns per token
     assert.deepEqual(params, ["%pèlerinage%", "%pèlerinage%", "%Mecque%", "%Mecque%"]);
   });
   it("drops sub-2-char tokens and fails cleanly on nothing usable", () => {
     const schema = new Set(["title"]);
-    assert.equal(tokenizedWhere(schema, ["title"], "a b", [], []), false);
-    assert.equal(tokenizedWhere(new Set(), ["title"], "ramadan", [], []), false);
+    assert.equal(tokenizedWhere("articles", schema, ["title"], "a b", [], []), false);
+    assert.equal(tokenizedWhere("articles", new Set(), ["title"], "ramadan", [], []), false);
   });
 });
 
@@ -184,7 +184,7 @@ describe("FAST_TEXT_COLS / HAS_HEAVY_TEXT (two-phase search)", () => {
     }
     assert.deepEqual(
       new Set(FAST_TEXT_COLS.articles),
-      new Set(["title", "descriptionAI", "descriptionAI_en"]),
+      new Set(["title", "subject", "descriptionAI", "descriptionAI_en"]),
     );
     assert.deepEqual(new Set(FAST_TEXT_COLS.publications), new Set(["title", "subject", "tableOfContents"]));
   });
@@ -286,7 +286,7 @@ describe("SUBSET_FIELDS descriptor (colsFor / TEXT_COLS / TITLE_COL)", () => {
     // Set equality, not order: the OR-clause order is not semantic.
     assert.deepEqual(
       new Set(TEXT_COLS.articles),
-      new Set(["title", "OCR", "descriptionAI", "descriptionAI_en"]),
+      new Set(["title", "subject", "OCR", "descriptionAI", "descriptionAI_en"]),
     );
     assert.deepEqual(new Set(TEXT_COLS.index), new Set(["Titre", "Titre alternatif", "Description"]));
     // Every searchable column must be a real column name the schema can be probed for.

@@ -148,7 +148,7 @@ you click them.
 
 ## 5. Personal data in the collection
 
-IWAC is an archive of press articles, publications, documents and photographs,
+IWAC is a collection of press articles, publications, documents and photographs,
 some of which name living people. That material is published on the IWAC
 website and is outside the scope of this policy, which concerns data about the
 people who **use** the server. Questions or requests about a person named in the

@@ -1,4 +1,4 @@
-import { aggregateFilters, filterInputs, withScope } from "./aggregates/shared.js";
+import { filterInputs, selectionFilters, withScope } from "./aggregates/shared.js";
 import { agreementMetrics } from "./shared/agreement.js";
 import type { ChartPayload, ModelBlock } from "../viewContract.js";
 import { chartResult } from "./shared/chartResults.js";
@@ -21,6 +21,7 @@ import {
   emptySelectionNote,
   errorResult,
   foldedEquals,
+  joinNotes,
   pipeValueEquals,
   pipeValueFilterIfExists,
   POLARITY_VALUES,
@@ -32,6 +33,7 @@ import {
   SENTIMENT_MODEL_IDS,
   SENTIMENT_MODELS,
   sentimentCols,
+  subjectFilter,
   subjectivityRank,
   SUBJECTIVITY_VALUES,
   textResult,
@@ -124,10 +126,9 @@ export function registerSentimentTools(server: Server): void {
       ...toolMeta("Filter articles by AI sentiment"),
       description:
         `Filter articles by ${DEFAULT_SENTIMENT_MODEL.id} sentiment labels (accent/case-insensitive exact ` +
-        `match). One model's reading, not a consensus — ${SENTIMENT_MODEL_IDS.length - 1} other models scored the ` +
+        `match). One model's reading, not a consensus: ${SENTIMENT_MODEL_IDS.length - 1} others scored most of the ` +
         'same articles and often disagree; get_sentiment_distribution with model:"all" shows by how much. ' +
-        "`subjectivity` is much the weakest of the three scales, so a set selected on it is a lead to read, " +
-        "not a finding.",
+        "`subjectivity` is much the weakest scale: a set selected on it is a lead to read, not a finding.",
       inputSchema: z.strictObject({
         polarity: z
           .string()
@@ -141,16 +142,16 @@ export function registerSentimentTools(server: Server): void {
           .string()
           .optional()
           .describe(
-            `${SUBJECTIVITY_VALUES.join(" | ")} — least to most subjective. Unscored where the model ` +
+            `${SUBJECTIVITY_VALUES.join(" | ")} (least to most subjective). Unscored where the model ` +
               "answered Non abordé, so this filter also excludes those.",
           ),
         country: countryParam(),
-        subject: z.string().optional(),
+        subject: z.string().optional().describe("One tag, any usual name"),
         disputed: z
           .string()
           .optional()
           .describe(
-            `${DISPUTE_FIELDS.join(" | ")} — keep only articles the panel SPLIT on for that field ` +
+            `${DISPUTE_FIELDS.join(" | ")}: only articles the panel SPLIT on for that field ` +
               "(French field names, as stored). Selects contested readings, not a sentiment value.",
           ),
         limit: z.number().int().optional().describe("Default 20, max 100"),
@@ -203,17 +204,18 @@ export function registerSentimentTools(server: Server): void {
       }
       pipeValueFilterIfExists(schema, where, params, CONSENSUS_DISPUTE_COL, disputed.canonical);
       pipeValueFilterIfExists(schema, where, params, "country", country.canonical);
-      pipeValueFilterIfExists(schema, where, params, "subject", args.subject);
+      const tagNote = await subjectFilter("articles", schema, where, params, args.subject);
 
       const env = await runListQuery({
         subset: "articles",
         where,
         params,
         cols: colsFor("articles", schema, "sentiment"),
-        orderBy: pubDateOrder(schema),
+        order: pubDateOrder(schema),
         limit,
         offset,
       });
+      if (tagNote) env.note = tagNote;
       if (env.total_matches === 0) Object.assign(env, await didYouMean("articles", schema, args));
       return textResult(env);
     },
@@ -242,7 +244,7 @@ export function registerSentimentTools(server: Server): void {
     },
     async (args) => {
       const schema = await ensureView("articles");
-      const filtered = aggregateFilters("articles", schema, args);
+      const filtered = await selectionFilters("articles", schema, args);
       if (filtered.err) return errorResult(filtered.err);
       const { where, params, echo } = filtered;
 
@@ -315,8 +317,8 @@ export function registerSentimentTools(server: Server): void {
           total_articles: total,
           filters: echo,
         };
-        const emptyNote = await emptySelectionNote("articles", schema, total, args);
-        if (emptyNote) payload.note = emptyNote;
+        const note = joinNotes(await emptySelectionNote("articles", schema, total, args), filtered.note);
+        if (note) payload.note = note;
 
         /** Polarity, centrality and subjectivity for one model, under this filter. */
         const distributionsFor = async (model: SentimentModel): Promise<ModelBlock> => {
@@ -444,7 +446,7 @@ export function registerSentimentTools(server: Server): void {
                 median,
                 distribution: Object.fromEntries(ranks.map((e) => [String(e.rank), e.n])),
                 note:
-                  "Median of the votes cast, NOT a majority label — which is why it resolves for more articles " +
+                  "Median of the votes cast, NOT a majority label, which is why it resolves for more articles " +
                   "than the two label fields. Half-ranks (1.5, 2.5, …) come from an even number of voters and " +
                   "correspond to no label; never map these back onto the five labels.",
                 caveat: SUBJECTIVITY_CAVEAT,

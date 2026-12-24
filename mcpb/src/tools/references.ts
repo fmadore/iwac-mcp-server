@@ -11,21 +11,28 @@ import {
   countryParam,
   detailResult,
   errorResult,
+  itemId,
   allTermsFilter,
   externalIdFilter,
   externalIdKey,
+  joinNotes,
   likeFilterIfExists,
+  personFilterIfExists,
   pipeValueFilterIfExists,
-  pubDateOrder,
+  rankedKeyword,
   resolveLimit,
   runListQuery,
+  searchOrder,
+  sortParam,
   didYouMean,
-  TEXT_COLS,
+  subjectFilter,
+  tagHint,
   textResult,
   toolMeta,
   validateDateBounds,
   validateEnum,
   yearRangeFilter,
+  type RankedKeyword,
   type Server,
 } from "./_shared.js";
 
@@ -36,20 +43,20 @@ export function registerReferenceTools(server: Server): void {
     {
       ...toolMeta("Search academic references"),
       description:
-        "Search academic references (journal articles, book chapters, theses, books, reports) by keyword and metadata. " +
-        "`keyword` requires every word in the title + abstract (\"quote\" a phrase). References are multilingual: try French and English title/abstract keywords when relevant; metadata/filter values such as `reference_type` and `language` use French labels. " +
+        "Search academic references (journal articles, book chapters, theses, books, reports). `keyword` matches title, " +
+        "abstract and tags: try French and English. `reference_type` and `language` use French labels. " +
         "A `keyword` that is a DOI, Wikidata QID or OpenAlex work id (bare or as a URL) looks that reference up instead. " +
-        "Results include a short abstract snippet — use get_reference for the full abstract, bibliographic detail and `same_as` (Wikidata / OpenAlex URLs).",
+        "Rows carry an abstract snippet; get_reference gives the full abstract, bibliographic detail and `same_as` (Wikidata / OpenAlex URLs).",
       inputSchema: z.strictObject({
-        keyword: z.string().optional().describe('French or English concept keyword; every word must occur in the title + abstract; "quote" a phrase'),
-        author: z.string().optional(),
+        keyword: z.string().optional().describe('French or English; every word must occur, in any order; "quote" a phrase'),
+        author: z.string().optional().describe("Either name order"),
         reference_type: z
           .string()
           .optional()
           .describe(
             "Substring match. Values: Article de revue | Chapitre de livre | Livre | Mémoire de maitrise | Rapport | " +
               "Thèse de doctorat | Communication scientifique | Compte rendu de livre | Article d'encyclopédie | " +
-              "Mémoire de licence | Article de blog | Working paper. Use the full label for precision — " +
+              "Mémoire de licence | Article de blog | Working paper. " +
               "'Livre' alone also matches 'Chapitre de livre' and 'Compte rendu de livre'.",
           ),
         subject: z.string().optional().describe("Subject tag (~37% of references are tagged)"),
@@ -57,6 +64,7 @@ export function registerReferenceTools(server: Server): void {
         language: z.string().optional().describe("e.g. Français | Anglais"),
         date_from: z.string().optional().describe("Earliest year, YYYY"),
         date_to: z.string().optional().describe("Latest year, YYYY"),
+        sort: sortParam(),
         limit: z.number().int().optional().describe("Default 20, max 100"),
         offset: z.number().int().optional(),
       }),
@@ -71,37 +79,45 @@ export function registerReferenceTools(server: Server): void {
       if (dates.err) return errorResult(dates.err);
       const where: string[] = [];
       const params: Bindable[] = [];
+      personFilterIfExists(schema, where, params, "author", args.author);
+      likeFilterIfExists(schema, where, params, "type", args.reference_type);
+      let tagNote = await subjectFilter("references", schema, where, params, args.subject);
+      pipeValueFilterIfExists(schema, where, params, "country", country.canonical);
+      pipeValueFilterIfExists(schema, where, params, "language", args.language);
+      yearRangeFilter(schema, where, params, args.date_from, args.date_to);
 
       // A pasted identifier names one record; matching it as title/abstract
       // words would find nothing, so it replaces the keyword filter.
       const idKey = externalIdKey(args.keyword);
       const idFilter = idKey?.column === "orcid" ? null : externalIdFilter(schema, idKey);
+      let keyword: RankedKeyword | undefined;
       if (idFilter) {
         where.push(idFilter.sql);
         params.push(idFilter.param);
       } else {
-        const keywordError = allTermsFilter(schema, where, params, TEXT_COLS.references, args.keyword);
+        const others = { where: [...where], params: [...params] };
+        const keywordError = allTermsFilter("references", schema, where, params, args.keyword);
         if (keywordError) return errorResult({ error: keywordError });
+        keyword = await rankedKeyword("references", args.keyword);
+        if (!args.subject?.trim()) tagNote = await tagHint("references", schema, keyword?.tag, others);
       }
-      likeFilterIfExists(schema, where, params, "author", args.author);
-      likeFilterIfExists(schema, where, params, "type", args.reference_type);
-      pipeValueFilterIfExists(schema, where, params, "subject", args.subject);
-      pipeValueFilterIfExists(schema, where, params, "country", country.canonical);
-      pipeValueFilterIfExists(schema, where, params, "language", args.language);
-      yearRangeFilter(schema, where, params, args.date_from, args.date_to);
 
       const env = await runListQuery({
         subset: "references",
         where,
         params,
         cols: colsFor("references", schema, "summary"),
-        orderBy: pubDateOrder(schema),
+        order: searchOrder("references", schema, args.sort, keyword),
         limit,
         offset,
       });
-      // A finer bound is accepted, so say that only its year was used.
-      if (/\d{4}-\d/.test(`${args.date_from ?? ""} ${args.date_to ?? ""}`))
-        env.note = "References are dated by year, so date_from and date_to filter by their year only.";
+      const note = joinNotes(
+        tagNote,
+        // A finer bound is accepted, so say that only its year was used.
+        /\d{4}-\d/.test(`${args.date_from ?? ""} ${args.date_to ?? ""}`) &&
+          "References are dated by year, so date_from and date_to filter by their year only.",
+      );
+      if (note) env.note = note;
       if (env.total_matches === 0) Object.assign(env, await didYouMean("references", schema, args));
       return textResult(env);
     },
@@ -116,7 +132,7 @@ export function registerReferenceTools(server: Server): void {
         "Full bibliographic record for one academic reference (by id), including the complete abstract " +
         "(~59% of references), subjects, DOI/URL, `same_as` (Wikidata and OpenAlex work URLs), " +
         "and host-work details (book, volume, issue, pages).",
-      inputSchema: z.strictObject({ reference_id: z.number().int() }),
+      inputSchema: z.strictObject({ reference_id: itemId("references") }),
     },
     ({ reference_id }) => detailResult("references", "Reference", reference_id),
   );

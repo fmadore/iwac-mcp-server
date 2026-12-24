@@ -94,7 +94,7 @@ const CITATION_RULE =
 // artifact spends calls on a duplicate, and a host with no MCP Apps support
 // renders nothing at all, so the figures have to survive in prose either way.
 // Only registered ones are named: a tool profile can leave some out.
-// The skill's own rule is SKILL.md "Workbench, Charts, and Selection Context";
+// The skill's own rule is SKILL.md "Charts and selections";
 // this copy names only the chart tools this instance actually registers.
 function visualsRule(tools: ReadonlySet<string>): string {
   const charts = VIEW_TOOLS.filter((name) => tools.has(name));
@@ -192,7 +192,7 @@ export function registerPrompts(server: Server): void {
       title: "What is in the IWAC collection?",
       description:
         "A plain-language tour of what the Islam West Africa Collection holds and the kinds of questions it " +
-        "can answer — no research run, no tool enumeration.",
+        "can answer: no research run, no tool enumeration.",
       argsSchema: z.object({}),
     },
     () => ({

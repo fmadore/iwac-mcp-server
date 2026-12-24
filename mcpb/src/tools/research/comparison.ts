@@ -48,6 +48,6 @@ export async function comparisonTimeline(
       denominator: Number(row.denominator), share: Number(row[key]) / Number(row.denominator),
     }))),
     normalize_by: "corpus", omitted_years: Math.max(0, rows.length - kept.length),
-    note: "Denominator is all archived items in this subset/year within the union of A and B's Gregorian/Hijri date scopes, before country, outlet or thematic filters. Both selections use that common denominator. Partial dates stay at their stored precision; missing dates, invalid dates and multiyear intervals have separate buckets. Largest 200 corpus buckets shown, sorted by year. Shares describe holdings, not historical prevalence; selections may overlap.",
+    note: "Denominator is every collection item in this subset/year within the union of A and B's Gregorian/Hijri date scopes, before country, outlet or thematic filters. Both selections use that common denominator. Partial dates stay at their stored precision; missing dates, invalid dates and multiyear intervals have separate buckets. Largest 200 corpus buckets shown, sorted by year. Shares describe holdings, not historical prevalence; selections may overlap.",
   };
 }

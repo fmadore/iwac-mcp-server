@@ -13,7 +13,7 @@ items in [TODO.md](../TODO.md).
 | D4 | **Public by default.** The private full mirror needs an explicit opt-in, and HTTP mode serves it only with a second flag (`IWAC_ALLOW_PRIVATE_HTTP`). |
 | D5 | **HTTP mode refuses to start without a bearer token.** The public endpoint is open through nginx, which holds the token; the container is never reachable unauthenticated. |
 | D6 | **Tool names are stable**: tools are added, not renamed. |
-| D7 | **One keyword rule** (v5.0.0): every word must occur, a quoted phrase as written, `keyword_mode: "literal"` for one substring. |
+| D7 | **One keyword rule** (v5.0.0): every word must occur, a quoted phrase as written, `keyword_mode: "literal"` for one substring. The same columns answer it in every tool: title, tags, abstracts, table of contents and full text. |
 | D8 | **Strict inputs** (v5.0.0): unknown argument names are errors. |
 | D9 | **Instructions ≤ 2,048 characters**, citation rule and interpretive guardrails first; methods live in the skill. |
 | D10 | **Token discipline is gated**: the always-on footprint against a committed baseline under a 16,000-token ceiling, and every tool's worst case under 20,000 tokens. |
@@ -25,3 +25,5 @@ items in [TODO.md](../TODO.md).
 | D16 | **The skill has one source**, `.agents/skills/iwac-mcp/`, embedded at build time and served over SEP-2640. |
 | D17 | **One named default sentiment model** (v6.0.0: `claude-haiku-5-5`, for reach), chosen by id; single-model surfaces name it, the consensus is never a model, and moving it is a major version. |
 | D18 | **The handshake name is `iwac-mcp-server`** (decided 2026-11-18). The MCP Registry entry and the Server Card use the namespaced `io.github.fmadore/iwac-mcp-server`, which their schemas require; its last segment is the handshake name, so the two do not contradict. Clients and logs key on the handshake name, so it does not move. |
+| D19 | **A tag answers to its usual names** (decided 2026-12-24). The alternate names of the authority index resolve a `subject` filter, and the answer says which tag was used. A name stands only for tags that items of that subset carry; one that several of them share is never guessed. Full text is public for under half of the press, unevenly by country and decade, so tags are the basis for comparison and a keyword count carries a note when its coverage is uneven. |
+| D20 | **Order is stated, never scored** (decided 2026-12-24). A keyword search is ordered by where the words occur (tag or name, title, abstract, text) and says so in `order`; no relevance score is returned, because a number would read as a measurement. |

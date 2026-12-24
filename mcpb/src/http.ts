@@ -51,6 +51,7 @@ import http from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { config, isLoopbackOrigin } from "./config.js";
 import { warmEncoder } from "./onnxEncoder.js";
+import { warmFoldedText } from "./tools/shared/foldedText.js";
 import { within } from "./shutdown.js";
 import { registeredToolNames } from "./tools/register.js";
 import {
@@ -380,5 +381,7 @@ export function startHttpServer(createServer: () => McpServer): void {
     const semantic = [...registeredToolNames()].some((name) => name.startsWith("semantic_search_"));
     if (semantic && config.semanticSearchEnabled && config.embeddingProvider === "onnx" && !config.offline)
       warmEncoder();
+    // Nor should its first keyword search wait for the text to be prepared.
+    warmFoldedText();
   });
 }

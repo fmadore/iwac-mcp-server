@@ -11,14 +11,20 @@ import {
   keywordTerms,
   MAX_KEYWORD_TERMS,
   pipeValueEquals,
+  pipeValueIn,
 } from "../shared/filters.js";
+import { readTag, tagHint, tagNamed } from "../shared/authority.js";
+import { prepareFoldedText } from "../shared/foldedText.js";
+import type { RankedKeyword } from "../shared/relevance.js";
 import { foldedEquals } from "../shared/fold.js";
+import { selectionTextNote } from "../shared/textCoverage.js";
 import { hijriFilter, requireHijriColumns, resolveHijriMonth } from "../shared/calendar.js";
 import {
   COUNTRIES,
   validateEnum,
   dateRangeFilter,
   keywordFilter,
+  joinNotes,
   likeFilterIfExists,
   pipeValueFilterIfExists,
   TEXT_COLS,
@@ -36,20 +42,24 @@ export function explode(field: string): string {
   return PIPE_FIELDS.has(field) ? `unnest(str_split(coalesce(${q(field)}, ''), '|')) AS raw` : `${q(field)} AS raw`;
 }
 
+export interface SelectionFilters {
+  where: string[];
+  params: Bindable[];
+  echo: Record<string, unknown>;
+  err?: { error: string; valid_values?: string[]; valid_format?: string };
+}
+
 /**
  * The filter set every aggregate here accepts, applied identically to all of
  * them so a user can move between the charts without re-learning the inputs.
+ * `tagTitles` are the titles `subject` also matches (see selectionFilters).
  */
 export function aggregateFilters(
   subset: Subset,
   schema: Set<string>,
   args: Selection,
-): {
-  where: string[];
-  params: Bindable[];
-  echo: Record<string, unknown>;
-  err?: { error: string; valid_values?: string[]; valid_format?: string };
-} {
+  tagTitles: readonly string[] = [],
+): SelectionFilters {
   const where: string[] = [];
   const params: Bindable[] = [];
   const echo = {
@@ -184,16 +194,68 @@ export function aggregateFilters(
     const alternatives: string[] = [];
     for (const term of [args.keyword, ...args.keyword_aliases]) {
       const w: string[] = [];
-      keywordFilter(schema, w, params, TEXT_COLS[subset], term);
+      keywordFilter(subset, schema, w, params, term);
       alternatives.push(w.join(" AND "));
     }
     where.push(`(${alternatives.join(" OR ")})`);
-  } else for (const term of terms) keywordFilter(schema, where, params, TEXT_COLS[subset], term);
+  } else for (const term of terms) keywordFilter(subset, schema, where, params, term);
   pipeValueFilterIfExists(schema, where, params, "country", country.canonical);
   likeFilterIfExists(schema, where, params, "newspaper", args.newspaper);
-  pipeValueFilterIfExists(schema, where, params, "subject", args.subject);
+  const subject = args.subject?.trim();
+  if (subject) {
+    where.push(pipeValueIn(q("subject"), 1 + tagTitles.length));
+    params.push(subject, ...tagTitles);
+  }
   dateRangeFilter(schema, where, params, args.date_from, args.date_to);
   return { where, params, echo };
+}
+
+/** The strings a selection's keyword matches: its aliases are whole phrases. */
+export function selectionTerms({ keyword, keyword_mode, keyword_aliases }: Selection): string[] {
+  return keyword_aliases?.length ? [keyword ?? "", ...keyword_aliases] : keywordTerms(keyword, keyword_mode);
+}
+
+/** Filters that pick out sources, whose share of readable text is their own. */
+const narrowsSources = ({ country, newspaper, date_from, date_to, hijri_year, exact }: Selection): boolean =>
+  Boolean(country || newspaper || date_from || date_to || hijri_year !== undefined || exact?.country || exact?.country_raw || exact?.newspaper);
+
+/**
+ * aggregateFilters as a tool call uses it: the tag is read through the
+ * authority index, a keyword that names a tag says so, and a keyword looked for
+ * in one country, newspaper or period says how much text it could read there.
+ * `note` holds what the answer must say about these; every tool passes it on.
+ * `keyword` is what a search orders its results by (shared/relevance.ts), and
+ * `others` the filters without it. A tool that keeps only items with full text
+ * passes that condition as `onlyText`, so every count here is among those.
+ */
+export async function selectionFilters(
+  subset: Subset,
+  schema: Set<string>,
+  args: Selection,
+  { onlyText }: { onlyText?: string } = {},
+): Promise<SelectionFilters & { note?: string; keyword?: RankedKeyword; others: Pick<SelectionFilters, "where" | "params"> }> {
+  const checked = aggregateFilters(subset, schema, args);
+  if (checked.err) return { ...checked, others: checked };
+  // The predicate names the folded copy, so that has to exist before it is built.
+  if (args.keyword) await prepareFoldedText(subset);
+  const [{ titles, note }, tag] = await Promise.all([
+    args.subject?.trim() ? readTag(subset, args.subject) : { titles: [], note: undefined },
+    args.keyword ? tagNamed(subset, args.keyword) : undefined,
+  ]);
+  const filtersOf = (selection: Selection): SelectionFilters => {
+    const built = aggregateFilters(subset, schema, selection, titles);
+    return onlyText ? { ...built, where: [...built.where, onlyText] } : built;
+  };
+  const filters = filtersOf(args);
+  if (!args.keyword) return { ...filters, others: filters, note };
+  const { keyword: _keyword, keyword_mode: _mode, keyword_aliases: _aliases, ...rest } = args;
+  const others = filtersOf(rest);
+  const byTag = args.subject?.trim() || args.exact?.subject;
+  const [hint, textNote] = await Promise.all([
+    byTag ? undefined : tagHint(subset, schema, tag, others),
+    onlyText || !narrowsSources(args) ? undefined : selectionTextNote(subset, schema, others),
+  ]);
+  return { ...filters, others, keyword: { terms: selectionTerms(args), any: Boolean(args.keyword_aliases?.length), tag }, note: joinNotes(note, hint, textNote) };
 }
 
 /** Shared input shape, so aggregate tools stay interchangeable to callers. */
@@ -202,7 +264,7 @@ export function filterInputs() {
     keyword: z.string().trim().min(1).optional(),
     country: z.string().optional().describe("Exact country name (accents optional)"),
     newspaper: z.string().optional().describe("Newspaper/periodical substring"),
-    subject: z.string().optional().describe("Exact tag"),
+    subject: z.string().optional().describe("One tag, any usual name"),
     date_from: z.string().optional().describe("Inclusive date bounds: YYYY[-MM[-DD]]"),
     date_to: z.string().optional(),
     hijri_month: z.string().optional(),
