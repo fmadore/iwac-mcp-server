@@ -7,10 +7,13 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
+import { INTERNAL_ERROR, INVALID_PARAMS, ProtocolError } from "@modelcontextprotocol/server";
 import { ALL_SUBSETS, config, parseAllowedOrigins, parseMemoryLimit } from "../src/config.js";
 import { allowDirectoriesForTests, duckdbTempDir, ensureView, query, sandboxStatements } from "../src/db.js";
+import { encoderReady } from "../src/onnxEncoder.js";
 import { runSharedWork, waitForDataset, waitForPreparation, waitForSharedWork, withRequest } from "../src/request.js";
 import { errorResult } from "../src/tools/_shared.js";
+import { withResourceRead } from "../src/tools/shared/failures.js";
 import { PROGRESS_INTERVAL_MS, progressReporter, wrapToolCallback } from "../src/tools/register.js";
 import { at, must } from "./_must.js";
 
@@ -160,6 +163,30 @@ describe("a query that outgrows DuckDB's memory limit", () => {
   });
 });
 
+describe("a resource read that runs out of time or memory", () => {
+  const read = (fn: () => Promise<unknown>, deadlineMs?: number) => withResourceRead(new AbortController().signal, fn, deadlineMs);
+
+  it("says what a tool call would", async (t) => {
+    t.mock.method(console, "error", () => {});
+    const download = runSharedWork(() => new Promise<void>((resolve) => setTimeout(resolve, 300)));
+    await assert.rejects(read(() => waitForDataset("articles", download), 30), {
+      code: INTERNAL_ERROR, message: /^The IWAC articles subset is still being downloaded.*Retry/,
+    });
+    await assert.rejects(read(() => waitForSharedWork(new Promise(() => {})), 30), {
+      code: INVALID_PARAMS, message: /^The query exceeded the .* time limit; narrow the selection/,
+    });
+    await assert.rejects(read(async () => { throw new Error("Out of Memory Error: could not allocate block"); }), {
+      code: INVALID_PARAMS, message: /needs more memory.*narrow it/,
+    });
+    await download;
+  });
+
+  it("lets any other failure through as itself", async () => {
+    const refused = new ProtocolError(INVALID_PARAMS, "Unknown export mode");
+    await assert.rejects(read(async () => { throw refused; }), refused);
+  });
+});
+
 describe("a tool call that outlives its deadline", () => {
   it("says a first-run download is still going on, and the download finishes anyway", async () => {
     let release!: () => void;
@@ -216,6 +243,19 @@ describe("a tool call that outlives its deadline", () => {
     const pending = handler({}, fakeExtra(client.signal));
     client.abort(new Error("client cancelled"));
     await assert.rejects(pending, /client cancelled/);
+  });
+
+  it("does not tell a caller who cancelled that the encoder is late", async () => {
+    // Offline and without a cached model, the encoder's start fails by itself.
+    const { offline, modelCacheDir } = config;
+    Object.assign(config, { offline: true, modelCacheDir: path.join(cacheDir, "models") });
+    try {
+      const cancelled = AbortSignal.abort(new Error("client cancelled"));
+      await assert.rejects(withRequest(cancelled, encoderReady), /client cancelled/);
+      await assert.rejects(encoderReady(), /IWAC_OFFLINE is set but the query encoder is not cached|cannot run on/);
+    } finally {
+      Object.assign(config, { offline, modelCacheDir });
+    }
   });
 
   it("says the encoder is still being prepared when the deadline cuts its download, whichever wait fails first", async () => {

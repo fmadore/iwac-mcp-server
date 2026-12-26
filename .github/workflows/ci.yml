@@ -61,9 +61,8 @@ jobs:
         run: npm ci
 
       # Runtime dependencies only: what ships in the bundles and the image.
-      # The development tree carries one advisory without a fix, in the zod@3
-      # nested inside the @anthropic-ai/mcpb packer, which never ships
-      # (SECURITY.md, "Dependency exception").
+      # The development tree carries advisories without a fix, in packages that
+      # never ship (SECURITY.md, "Dependency exceptions").
       - name: Audit runtime dependencies
         run: npm audit --omit=dev --audit-level=high
 

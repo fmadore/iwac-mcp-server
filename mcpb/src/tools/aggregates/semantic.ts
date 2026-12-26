@@ -8,6 +8,7 @@ import { itemAt } from "../../checked.js";
 import { projectAsync } from "../../projection.js";
 import { createHash } from "node:crypto";
 import { limitWarning, resolveLimit } from "../shared/limits.js";
+import { unevenTextNote } from "../shared/textCoverage.js";
 import { viewGeneration } from "../../db.js";
 import { CHARTS_UI_META, VIEW, WIDE_UI_META } from "../appUi.js";
 import {
@@ -125,11 +126,13 @@ const SEMANTIC_MAP_OUTPUT = z.object({
   requested_limit: z.number().optional(),
   limit_warning: z.string().optional(),
   color_by: z.string().optional(),
+  polarity_model: z.string().optional(),
   explained_variance: z.array(z.number()),
   // Per-group counts, when color_by is set: the part of a scatter plot a model
   // can actually reason about. The coordinates themselves ride in `_meta` (see
   // `viewResult`), so `points` is absent from the model's copy.
   groups: z.record(z.string(), z.number()).optional(),
+  ungrouped: z.number().optional(),
   points: z.array(z.looseObject({})).optional(),
   note: z.string(),
 });
@@ -314,6 +317,9 @@ export function registerSemanticTools(server: Server): void {
       }
       const ranked = Object.entries(tally).sort(([a, m], [b, n]) => n - m || (a < b ? -1 : 1));
       const groups = Object.fromEntries(ranked.slice(0, MAX_GROUPS));
+      // Points without a value are in no group: four in ten references carry no
+      // topic, and `groups` alone reads as if the sample were that much smaller.
+      const ungrouped = colorBy ? kept.length - ranked.reduce((n, [, c]) => n + c, 0) : 0;
 
       // The coordinates go to the chart only: ~11.5k tokens of the ~11.7k this
       // tool used to spend, for data the model cannot read. See viewResult.
@@ -326,13 +332,23 @@ export function registerSemanticTools(server: Server): void {
           projected: kept.length,
           ...sampling,
           ...(colorBy ? { color_by: colorBy, groups } : {}),
+          ...(ungrouped ? { ungrouped } : {}),
+          // One model's reading, and the panel disagrees often enough that a map
+          // of "the polarity" would be a claim the data does not support.
+          ...(colorBy === "polarity" ? { polarity_model: DEFAULT_SENTIMENT_MODEL.id } : {}),
           explained_variance: [round(explained[0]), round(explained[1])],
           note: joinNotes(
             filters.note,
+            args.keyword &&
+              (colorBy === "country" || colorBy === "newspaper") &&
+              (await unevenTextNote(subset, schema, [colorBy], filters.others)),
+            colorBy === "polarity" && `Polarity is ${DEFAULT_SENTIMENT_MODEL.id}'s reading alone, not the panel's.`,
             colorBy === "subject" &&
               "An item has several subjects; it is coloured and counted under the one most frequent in this sample. Use get_field_distribution to count tags.",
             ranked.length > MAX_GROUPS &&
               `'groups' lists the ${MAX_GROUPS} largest of ${ranked.length}; the rest hold ${ranked.slice(MAX_GROUPS).reduce((n, [, c]) => n + c, 0)} items.`,
+            ungrouped > 0 &&
+              `Without a ${colorBy} value, and so in no group and grey in the chart: ${ungrouped} of the ${kept.length} plotted items.`,
             `PCA over ${dim}-dimension embeddings, capturing ` +
             `${Math.round((explained[0] + explained[1]) * 100)}% of the variance in these two axes. ` +
             `PCA preserves global spread, not local neighbourhoods, so this is NOT the UMAP semantic landscape ` +

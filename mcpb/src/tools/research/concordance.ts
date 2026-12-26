@@ -1,17 +1,7 @@
 import { createHash } from "node:crypto";
 import { foldKey, foldText, termMatcher } from "../shared/fold.js";
 import { codePointBoundary } from "../shared/text.js";
-
-export interface ConcordanceContext {
-  term: string;
-  match: string;
-  left: string;
-  right: string;
-  /** UTF-16 offsets into the stored body; absent if normalization changed it. */
-  start?: number;
-  end?: number;
-  offset_unit?: "utf16";
-}
+import { CONTEXT_CHARS, type ConcordanceContext } from "../../viewContract.js";
 
 /** Count literal matches with bounded context storage, including very long OCR. */
 export function concordanceContexts(source: string, terms: string[], sourceField: string) {
@@ -20,7 +10,6 @@ export function concordanceContexts(source: string, terms: string[], sourceField
   const reliableOffsets = normalized === source && haystack.length === source.length;
   const hash = createHash("sha256").update(source).digest("hex");
   const contexts: ConcordanceContext[] = [];
-  const excerpts: string[] = [];
   const matchedTerms: string[] = [];
   const seen = new Set<string>();
   let matchCount = 0;
@@ -38,10 +27,10 @@ export function concordanceContexts(source: string, terms: string[], sourceField
       matchCount++;
       matched = true;
       // A future fold that expands characters must never slice the source at
-      // shifted positions. Counts still remain useful without excerpts.
+      // shifted positions. Counts still remain useful without contexts.
       if (haystack.length !== normalized.length || contexts.length >= 3 || start < coveredUntil) continue;
-      const leftStart = codePointBoundary(normalized, Math.max(0, start - 200));
-      const rightEnd = codePointBoundary(normalized, Math.min(normalized.length, end + 200));
+      const leftStart = codePointBoundary(normalized, Math.max(0, start - CONTEXT_CHARS));
+      const rightEnd = codePointBoundary(normalized, Math.min(normalized.length, end + CONTEXT_CHARS));
       coveredUntil = rightEnd;
       contexts.push({
         term,
@@ -50,13 +39,11 @@ export function concordanceContexts(source: string, terms: string[], sourceField
         right: normalized.slice(end, rightEnd),
         ...(reliableOffsets ? { start, end, offset_unit: "utf16" as const } : {}),
       });
-      excerpts.push(`${leftStart ? "..." : ""}${normalized.slice(leftStart, rightEnd)}${rightEnd < normalized.length ? "..." : ""}`);
     }
     if (matched) matchedTerms.push(term);
   }
   return {
     contexts,
-    excerpts,
     matched_terms: matchedTerms,
     match_count: matchCount,
     source_field: sourceField,

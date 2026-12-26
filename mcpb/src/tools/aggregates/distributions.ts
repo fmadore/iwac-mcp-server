@@ -181,8 +181,8 @@ export function registerDistributionsTools(server: Server): void {
       }
       // 30 x 30 is 900 cells; beyond that the matrix stops being readable and
       // starts being a payload.
-      const top = resolveLimit(args.top_n, 15, 30);
-      const topN = Math.max(2, top.value);
+      const top = resolveLimit(args.top_n, 15, 30, { min: 2 });
+      const topN = top.value;
 
       const filters = await selectionFilters(subset, schema, { ...args, country: country.canonical });
       if (filters.err) return errorResult(filters.err);

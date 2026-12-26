@@ -69,14 +69,14 @@ French prose for a gate about *movement*:
 
 * **Always-on footprint**: the 39 default tool definitions (semantic search is on
   by default) plus the instructions block, which every client loads before the
-  user has typed anything: **~15.6k tokens** today (15,599, of which the
-  instructions are 393; what zod writes on every integer and record field without
+  user has typed anything: **~15.6k tokens** today (15,608, of which the
+  instructions are 396; what zod writes on every integer and record field without
   telling a model anything is stripped, ~1,500 tokens in all). Compared
   against `test/token-baseline.json` on every PR; more than 5% growth fails, and
   clearing it means either trimming the schemas or re-baselining with
   `--update` in the same commit, where a reviewer can see the cost. A hard
   ceiling of 16k catches step changes the percentage would let through; the
-  footprint now sits 401 tokens under it, so any new tool or longer description
+  footprint now sits 392 tokens under it, so any new tool or longer description
   has to be paid for by trimming elsewhere.
 * **Worst-case responses** — every tool called with the largest arguments it
   will honour, against inflated fixtures (`scripts/make-stress-fixtures.mjs`:
@@ -394,14 +394,15 @@ answered, other methods get `405` with `Allow`. Built in `src/serverCard.ts`.
   per file. `src/tools/skills.ts` builds the entries with the SDK's
   `SkillsExtension.load(memorySkillFiles(...))`, which computes sizes and
   digests and checks frontmatter and limits, then serves them through a small
-  `SkillSource` attached to every server the factory builds. The SDK serves
+  `SkillSource`. The factory passes the extension to every server it builds
+  (`new McpServer(info, { extensions })`). The SDK serves
   `skills/list`, `skills/get`, `resources/directory/read` and the
   `skill://{+path}` template, and declares the capability (`directoryRead`
   included). The source exists for one reason: the SDK's own catalogue lists one
   `resources/list` entry per skill, and hosts without the extension find the
   reference files there. The bundler loads the same record under `strict`, so
-  missing, empty or invalid skill sources fail the build. `attach()` is
-  experimental, so the SDK is pinned to its minor (`~2.6.0`) and
+  missing, empty or invalid skill sources fail the build. The `extensions`
+  option is experimental, so the SDK is pinned to its minor (`~2.6.0`) and
   `test/skills.test.mjs` covers the contract through `SkillsClient`. Rebuild
   after changing skill sources. Docker builds use
   the repository root as context so the same skill ships on both transports.

@@ -52,7 +52,11 @@ test("research workbench counts, exact selection, normalization, provenance and 
       mode: "concordance",
       selection: { keyword: "pèlerinage", country: "Benin" },
     });
-    assert.ok(context.rows[0].excerpts[0].includes("pèlerinage"));
+    assert.equal(context.rows[0].contexts[0].match, "pèlerinage");
+    assert.match(context.rows[0].contexts[0].left, /^Cette année encore, le $/);
+    // The chart rebuilds its quotations from the contexts; sent as well, they
+    // told the model every context twice.
+    assert.equal(context.rows[0].excerpts, undefined);
     assert.equal(context.rows[0].source_field, "OCR");
     assert.equal(context.rows[0].contexts[0].offset_unit, "utf16");
     assert.match(context.rows[0].source_text_sha256, /^[a-f0-9]{64}$/);

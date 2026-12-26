@@ -18,7 +18,7 @@ import { Worker } from "node:worker_threads";
 import { config } from "./config.js";
 import type { EncoderReply, EncoderRequest } from "./encoderWorker.js";
 import { downloadVerified } from "./hf.js";
-import { requestSignal, runSharedWork, waitForPreparation, waitForSharedWork } from "./request.js";
+import { requestDeadlineExpired, runSharedWork, waitForPreparation, waitForSharedWork } from "./request.js";
 import { withCacheLock } from "./cacheLock.js";
 
 export const ENCODER_MODEL = "google/embeddinggemma-2";
@@ -256,7 +256,7 @@ export async function encoderReady(): Promise<void> {
   try {
     await waitForPreparation(encoderPreparingMessage(), encoder());
   } catch (err) {
-    if (requestSignal()?.aborted) throw new Error(encoderPreparingMessage());
+    if (requestDeadlineExpired()) throw new Error(encoderPreparingMessage());
     throw err;
   }
 }

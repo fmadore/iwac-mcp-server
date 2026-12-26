@@ -9,8 +9,9 @@ which an operator can turn off). No external chart service is required.
 
 `explore_corpus` accepts `subset`, `mode`, and a nested `selection`. It defaults
 to article items, with 20 records per page. `limit` is 1–50; `offset` starts at 0.
-Concordance applies a maximum of 20 records and echoes the applied `limit`;
-advance by that returned size so no records are skipped.
+Concordance applies a maximum of 20 records, or fewer when their contexts would
+not fit one answer, and echoes the applied `limit`; advance by that returned size
+so no records are skipped.
 The same filter fields are available directly on the aggregate tools and on
 article/publication search.
 

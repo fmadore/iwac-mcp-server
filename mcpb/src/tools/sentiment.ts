@@ -29,7 +29,6 @@ import {
   resolveLimit,
   resolveSentimentModel,
   runListQuery,
-  retiredSentimentModel,
   SENTIMENT_MODEL_IDS,
   SENTIMENT_MODELS,
   sentimentCols,
@@ -38,6 +37,7 @@ import {
   SUBJECTIVITY_VALUES,
   textResult,
   toolMeta,
+  unknownModelError,
   validateEnum,
   type SentimentModel,
   type Server,
@@ -259,19 +259,8 @@ export function registerSentimentTools(server: Server): void {
       const wantsConsensus = raw !== undefined && raw.toLowerCase() === "consensus";
       const resolved =
         raw === undefined || raw === "" ? DEFAULT_SENTIMENT_MODEL : resolveSentimentModel(raw);
-      if (!wantsAll && !wantsConsensus && !resolved) {
-        // A retired handle names a real annotator that this server no longer
-        // serves, so it gets its own error rather than the generic one — and is
-        // never quietly re-pointed at the same vendor's successor, which scored
-        // the corpus differently.
-        const retired = raw ? retiredSentimentModel(raw) : undefined;
-        return errorResult({
-          error: retired
-            ? `Model '${raw}' is ${retired}. This server serves the generation-2 campaign only.`
-            : `Invalid model: ${raw}`,
-          valid_values: [...SENTIMENT_MODEL_IDS, "all", "consensus"],
-        });
-      }
+      if (raw && !wantsAll && !wantsConsensus && !resolved)
+        return errorResult({ ...unknownModelError(raw), valid_values: [...SENTIMENT_MODEL_IDS, "all", "consensus"] });
       const requested = wantsAll ? "all" : wantsConsensus ? "consensus" : (resolved as SentimentModel).id;
       if ((args.compare_models || args.agreement_field) && !wantsAll) {
         return errorResult({ error: 'compare_models and agreement_field require model:"all"' });
@@ -290,9 +279,12 @@ export function registerSentimentTools(server: Server): void {
         });
       }
       const models: SentimentModel[] = wantsAll || wantsConsensus ? [...available] : [resolved as SentimentModel];
-      const selectedPair = args.compare_models?.map(resolveSentimentModel) ?? available.slice(0, 2);
-      if (wantsAll && (args.compare_models || args.agreement_field) &&
-          (selectedPair.length !== 2 || selectedPair.some((m) => !m || !available.includes(m)) || selectedPair[0]?.id === selectedPair[1]?.id)) {
+      const [rowModel, colModel] = args.compare_models?.map(resolveSentimentModel) ?? available;
+      const pair =
+        rowModel && colModel && rowModel !== colModel && available.includes(rowModel) && available.includes(colModel)
+          ? ([rowModel, colModel] as const)
+          : undefined;
+      if (wantsAll && !pair && (args.compare_models || args.agreement_field)) {
         return errorResult({ error: "Comparison requires two distinct available models", valid_values: available.map((m) => m.id) });
       }
 
@@ -404,14 +396,37 @@ export function registerSentimentTools(server: Server): void {
         const consensusBlock = async (): Promise<ModelBlock> => {
           const out: ModelBlock = {};
           const coverage: Record<string, number> = { matched_articles: total };
-          for (const [field, col] of [
-            ["polarity", CONSENSUS_COLS.polarity],
-            ["centrality", CONSENSUS_COLS.centrality],
+          let split: Record<(typeof DISPUTE_FIELDS)[number] | "any", number> | undefined;
+          if (schema.has(CONSENSUS_DISPUTE_COL)) {
+            // The FILTER placeholders sit in the SELECT list, so their parameters
+            // bind BEFORE the WHERE clause's.
+            const row = await queryOne(
+              `SELECT ${DISPUTE_FIELDS.map((f) => `COUNT(*) FILTER (WHERE ${pipeValueEquals(q(CONSENSUS_DISPUTE_COL))}) AS ${f}`).join(", ")},
+                      COUNT(*) FILTER (WHERE NULLIF(trim(${q(CONSENSUS_DISPUTE_COL)}), '') IS NOT NULL) AS any_field
+               FROM ${viewName("articles")} ${whereSql}`,
+              [...DISPUTE_FIELDS, ...params],
+            );
+            split = {
+              polarite: Number(row?.polarite ?? 0),
+              centralite: Number(row?.centralite ?? 0),
+              subjectivite: Number(row?.subjectivite ?? 0),
+              any: Number(row?.any_field ?? 0),
+            };
+          }
+          for (const [field, col, disputeField] of [
+            ["polarity", CONSENSUS_COLS.polarity, "polarite"],
+            ["centrality", CONSENSUS_COLS.centrality, "centralite"],
           ] as const) {
             if (!schema.has(col)) continue;
             const dist = labels.get(col) ?? {};
+            const decided = Object.values(dist).reduce((a, b) => a + b, 0);
             out[`${field}_distribution`] = dist;
-            coverage[field] = Object.values(dist).reduce((a, b) => a + b, 0);
+            coverage[field] = decided;
+            if (!split) continue;
+            // Two reasons for having no majority, and only one is a finding: the
+            // panel split, or too few models read the article to form one.
+            coverage[`${field}_no_majority`] = split[disputeField];
+            coverage[`${field}_under_two_votes`] = total - decided - split[disputeField];
           }
           // Subjectivity is a MEDIAN RANK stored as a float, not a label, so it
           // gets a numeric summary and never a SUBJECTIVITY_VALUES lookup: an
@@ -453,25 +468,13 @@ export function registerSentimentTools(server: Server): void {
               };
             }
           }
-          if (schema.has(CONSENSUS_DISPUTE_COL)) {
-            // The FILTER placeholders sit in the SELECT list, so their parameters
-            // bind BEFORE the WHERE clause's.
-            const filters = DISPUTE_FIELDS.map(
-              (_f, i) => `COUNT(*) FILTER (WHERE ${pipeValueEquals(q(CONSENSUS_DISPUTE_COL))}) AS f_${i}`,
-            );
-            const row = await queryOne(
-              `SELECT ${filters.join(", ")},
-                      COUNT(*) FILTER (WHERE NULLIF(trim(${q(CONSENSUS_DISPUTE_COL)}), '') IS NOT NULL) AS any_field
-               FROM ${viewName("articles")} ${whereSql}`,
-              [...DISPUTE_FIELDS, ...params],
-            );
+          if (split) {
             out.disputed = {
-              ...Object.fromEntries(DISPUTE_FIELDS.map((f, i) => [f, Number(row?.[`f_${i}`] ?? 0)])),
-              any: Number(row?.any_field ?? 0),
+              ...split,
               note:
-                "Fields the panel split on. On polarity and centrality a dispute is WHY the consensus is empty " +
-                "(no majority formed); on subjectivity the median still resolved, so a disputed row still carries " +
-                "a value. Read the articles behind these with search_by_sentiment(disputed=…).",
+                "Fields the panel split on. On polarity and centrality a split leaves no majority, so the article " +
+                "has no consensus value; on subjectivity the median still resolved, so a disputed row still carries " +
+                "one. Read the articles behind these with search_by_sentiment(disputed=…).",
             };
           }
           if (schema.has(CONSENSUS_INSTRUMENT_COL)) {
@@ -488,9 +491,9 @@ export function registerSentimentTools(server: Server): void {
             "Majority of the generation-2 panel, computed upstream and served as stored; instrument_ids fingerprints " +
             "the panel and rule behind each row. The threshold follows " +
             "the votes ACTUALLY CAST (over half, minimum two), so an article one model skipped is still decided " +
-            "by the rest, and these counts can exceed agreement.scored_by_all. An empty polarity or centrality " +
-            "value means NO MAJORITY formed (or fewer than two models voted), never 'not computed'. No single model produced these, so do not " +
-            "attribute them to one.";
+            "by the rest, and these counts can exceed agreement.scored_by_all. coverage counts the articles without a " +
+            "consensus by reason: NO MAJORITY (at least two votes, and the panel split) or under two votes (no majority " +
+            "was possible, which is not disagreement). No single model produced these, so do not attribute them to one.";
           return out;
         };
 
@@ -498,7 +501,8 @@ export function registerSentimentTools(server: Server): void {
           if (!schema.has(CONSENSUS_COLS.polarity)) {
             return errorResult({ error: "This dataset revision carries no consensus columns" });
           }
-          Object.assign(payload, await consensusBlock());
+          const consensus = await consensusBlock();
+          Object.assign(payload, consensus, { note: joinNotes(payload.note, consensus.note) });
           return chartResult(payload);
         }
 
@@ -517,7 +521,7 @@ export function registerSentimentTools(server: Server): void {
         payload.models = models.map((m) => m.id);
         payload.by_model = byModel;
 
-        if (models.length > 1) {
+        if (pair) {
           // Agreement is measured on polarity: the field most likely to differ
           // between models and the one whose number gets quoted the most.
           const cols = models.map((m) => q(sentimentCols(m).polarity));
@@ -564,10 +568,7 @@ export function registerSentimentTools(server: Server): void {
           };
 
           const field = args.agreement_field ?? "polarity";
-          const [a, b] = selectedPair;
-          if (!a || !b || a.id === b.id || !available.includes(a) || !available.includes(b)) {
-            return errorResult({ error: "compare_models must name two distinct available models", valid_values: available.map((m) => m.id) });
-          }
+          const [a, b] = pair;
           if (!schema.has(sentimentCols(a)[field]) || !schema.has(sentimentCols(b)[field])) {
             return errorResult({ error: `Both selected models must have ${field} columns in this dataset revision` });
           }

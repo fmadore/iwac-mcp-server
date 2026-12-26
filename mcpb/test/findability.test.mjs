@@ -95,6 +95,9 @@ test("a tag that selects nothing suggests a name that would, never itself", asyn
   }, async (client) => {
     const near = async (args) => (await call(client, "search_articles", args)).did_you_mean;
     assert.deepEqual(await near({ subject: "Ramadhan" }), { subject: ["Ramadan"] });
+    // Quotation marks are no part of a name, nor a name by themselves.
+    assert.deepEqual(await near({ subject: "« Ramadhan »" }), { subject: ["Ramadan"] });
+    assert.equal(await near({ subject: '""' }), undefined);
     // "Ramadan" is stored; the country excluded everything.
     assert.equal(await near({ subject: "Ramadan", country: "Benin" }), undefined);
     // A tag that holds the word typed comes before one spelled like it, the most used first, and "Aide" is another word.
@@ -234,6 +237,23 @@ test("a keyword counted along lines where the readable text differs says so", as
     assert.match(await note("get_field_distribution", { field: "newspaper", keyword: "hadj" }), /by newspaper from 10% to 100% \(get_newspaper_stats/);
     const series = await note("get_field_distribution", { subset: "publications", field: "newspaper", keyword: "hadj" });
     assert.match(series, /1 of 5 series have none\. Keyword counts/);
+    // Every other answer that sets keyword counts side by side along these lines.
+    const [byDecade, byCountry, byNewspaper] = [/by decade 1990s 100%, 2020s 10%/, /by country Niger 10%, Togo 100%/, /by newspaper from 10% to 100%/];
+    for (const [name, args, ...expected] of [
+      ["get_place_distribution", {}, byCountry],
+      ["get_lexical_metrics", {}, byDecade],
+      ["get_lexical_metrics", { group_by: "country" }, byCountry],
+      ["get_lexical_metrics", { group_by: "newspaper" }, byNewspaper],
+      ["get_topic_distribution", { over_time: true }, byDecade],
+      ["explore_corpus", { mode: "compare", selection: { keyword: "hadj" }, comparison: { subject: "Hadj" } }, /A: The share/, byDecade, byCountry, byNewspaper],
+    ]) {
+      const said = await note(name, name === "explore_corpus" ? args : { keyword: "hadj", ...args });
+      for (const pattern of expected) assert.match(said, pattern, `${name} ${JSON.stringify(args)}`);
+    }
+    // Two keywords over the same items read the same text: once is enough.
+    const both = await note("explore_corpus", { mode: "compare", selection: { keyword: "hadj" }, comparison: { keyword: "résumé" } });
+    assert.equal(both.split("is uneven").length, 2, both);
+    assert.doesNotMatch(both, /[AB]: The share/);
     // What the hint counts is what the same call with the tag returns.
     const readable = { country: "Niger", normalize_by: "searchable" };
     assert.match(await note("get_temporal_distribution", { keyword: "hadj", ...readable }), /The curated tag "Hadj" marks 1 item under the other filters/);
@@ -245,6 +265,11 @@ test("a keyword counted along lines where the readable text differs says so", as
       ["search_articles", { keyword: "hadj" }],
       ["search_articles", { keyword: "hadj", country: "Togo" }],
       ["get_temporal_distribution", { keyword: "hadj", country: "Niger", normalize_by: "searchable" }],
+      ["get_place_distribution", { subject: "Hadj" }],
+      ["get_lexical_metrics", { subject: "Hadj" }],
+      ["get_topic_distribution", { keyword: "hadj" }],
+      ["get_topic_distribution", { subject: "Hadj", over_time: true }],
+      ["explore_corpus", { mode: "compare", selection: { subject: "Hadj" }, comparison: { country: "Togo" } }],
     ]) assert.doesNotMatch(await note(name, args), /full text/, `${name} ${JSON.stringify(args)}`);
     // The overviews give the shares themselves.
     const stats = await call(client, "get_collection_stats", {});
@@ -314,6 +339,7 @@ test("a person is found under the name the collection files them by", async () =
     const near = await call(client, "search_index", { keyword: "Cheikh Aboubakar Fofanna" });
     assert.equal(near.total_matches, 0);
     assert.ok(near.did_you_mean.keyword.includes("Aboubacar Fofana"));
+    assert.deepEqual((await call(client, "search_index", { keyword: '"Aboubakar Fofanna"' })).did_you_mean, near.did_you_mean);
     // Authors are stored forename first; bibliographies write the family name first.
     const by = async (author) => ids(await call(client, "search_references", { author }));
     for (const author of ["Madore, Frédérick", "frederick madore", "Madore", "Gosselin, Louis"]) assert.deepEqual(await by(author), ["391"], author);

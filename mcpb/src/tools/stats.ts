@@ -137,6 +137,10 @@ export function sharePercent(counts: Series, denominators: Series): Series {
   );
 }
 
+/** The series a stored country or newspaper counts under. NULL and blank are
+ * one group, in the counts and in the denominators they are divided by. */
+const groupName = (value: unknown): string => String(value ?? "").trim() || "(none)";
+
 /**
  * The model's copy of a grouped distribution too long for one answer: the
  * largest groups whole, the rest summed into one series so the counts still
@@ -599,7 +603,7 @@ export function registerStatsTools(server: Server): void {
         }
         dated += n;
         if (groupBy) {
-          const g = r.grp == null || String(r.grp).trim() === "" ? "(none)" : String(r.grp);
+          const g = groupName(r.grp);
           if (g.includes("|")) pipeGroups = true;
           grouped[g] ??= {};
           grouped[g][bucket] = (grouped[g][bucket] ?? 0) + n;
@@ -671,9 +675,10 @@ export function registerStatsTools(server: Server): void {
         const denominators: Record<string, Record<string, number>> = {};
         for (const r of baseRows) {
           if (r.bucket == null) continue;
-          const g = groupBy ? String(r.grp || "(none)") : "all";
+          const g = groupBy ? groupName(r.grp) : "all";
+          const bucket = String(r.bucket);
           denominators[g] ??= {};
-          denominators[g][String(r.bucket)] = Number(r.c);
+          denominators[g][bucket] = (denominators[g][bucket] ?? 0) + Number(r.c);
         }
         payload.normalize_by = args.normalize_by;
         payload.denominators = denominators;
@@ -716,7 +721,7 @@ export function registerStatsTools(server: Server): void {
       }
       if (notes.length) payload.note = notes.join(" ");
       if (!folded) return chartResult(payload);
-      const { distribution_by_group, denominators } = payload;
+      const { distribution_by_group, denominators, share_percent } = payload;
       return viewResult(
         {
           ...payload, distribution_by_group: folded.counts,
@@ -727,7 +732,7 @@ export function registerStatsTools(server: Server): void {
               }
             : {}),
         },
-        { distribution_by_group, note: chartNote, ...(denominators ? { denominators } : {}) },
+        { distribution_by_group, note: chartNote, ...(denominators ? { denominators, share_percent } : {}) },
       );
     },
   );

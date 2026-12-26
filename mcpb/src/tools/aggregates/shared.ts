@@ -3,7 +3,7 @@ import type { Bindable } from "../../db.js";
 import type { Subset } from "../../config.js";
 import { runSharedWork } from "../../request.js";
 import { EXACT_FIELDS, type Selection } from "../../selection.js";
-import { resolveSentimentModel, sentimentCols } from "../shared/sentiment.js";
+import { resolveSentimentModel, sentimentCols, unknownModelError } from "../shared/sentiment.js";
 import { q, query, viewName } from "../../db.js";
 import {
   EMPTY_KEYWORD_ERROR,
@@ -16,7 +16,7 @@ import {
 import { readTag, tagHint, tagNamed } from "../shared/authority.js";
 import { prepareFoldedText } from "../shared/foldedText.js";
 import type { RankedKeyword } from "../shared/relevance.js";
-import { foldedEquals } from "../shared/fold.js";
+import { foldedEquals, foldKey } from "../shared/fold.js";
 import { selectionTextNote } from "../shared/textCoverage.js";
 import { hijriFilter, requireHijriColumns, resolveHijriMonth } from "../shared/calendar.js";
 import {
@@ -84,8 +84,10 @@ export function aggregateFilters(
     return { where, params, echo, err: { error: "keyword must contain a non-whitespace search term" } };
   if (args.keyword_mode === "all_terms" && !args.keyword?.trim())
     return { where, params, echo, err: { error: "all_terms requires a nonempty keyword" } };
-  if (args.keyword_aliases?.some((term) => !term.trim()))
-    return { where, params, echo, err: { error: "Keyword aliases must contain non-whitespace search terms" } };
+  // Any one alternative is enough to match, so an alias that every text contains
+  // (blank, or accents without a letter) would select the whole subset.
+  if (args.keyword_aliases?.some((term) => !foldKey(term)))
+    return { where, params, echo, err: { error: "Each keyword alias must contain a search term; a blank one or accents alone match every item" } };
   const unavailable = (field: string) => ({
     where,
     params,
@@ -98,14 +100,15 @@ export function aggregateFilters(
     const sentiment = /^(polarity|centrality|subjectivity):(.+)$/.exec(field);
     const modelId = sentiment?.[2];
     const model = modelId !== undefined ? resolveSentimentModel(modelId) : undefined;
-    if (sentiment && !model) return { where, params, echo, err: { error: `Unknown sentiment model: ${modelId}` } };
+    if (modelId !== undefined && !model) return { where, params, echo, err: unknownModelError(modelId) };
     if (!sentiment && !(EXACT_FIELDS as readonly string[]).includes(field))
       return { where, params, echo, err: { error: `Unknown exact field '${field}'`, valid_values: [...EXACT_FIELDS] } };
     if (field === "scored_by") {
       for (const id of values) {
         const m = resolveSentimentModel(id);
-        const c = m && sentimentCols(m).polarity;
-        if (!c || !schema.has(c)) return unavailable(`scored_by:${id}`);
+        if (!m) return { where, params, echo, err: unknownModelError(id) };
+        const c = sentimentCols(m).polarity;
+        if (!schema.has(c)) return unavailable(`scored_by:${id}`);
         where.push(`NULLIF(TRIM(${q(c)}), '') IS NOT NULL`);
       }
       continue;
@@ -186,7 +189,7 @@ export function aggregateFilters(
       echo,
       err: { error: `A keyword matches at most ${MAX_KEYWORD_TERMS} terms; quote a phrase or narrow it` },
     };
-  if (!args.keyword_aliases?.length && keywordHasNoTerms(args.keyword, terms))
+  if (keywordHasNoTerms(args.keyword, terms))
     return { where, params, echo, err: { error: EMPTY_KEYWORD_ERROR } };
   if (args.keyword_aliases?.length) {
     if (!args.keyword || args.keyword_mode === "all_terms")

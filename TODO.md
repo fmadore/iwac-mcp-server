@@ -390,12 +390,10 @@
   self-correctable error on a dataset revision that predates the columns.
   Shipped in **v1.3.0**.
 
-  - [ ] **Run the pipeline script and re-publish.** The code is in place but
-    the columns do not exist on the Hub yet — until
-    `calculate_hijri_dates.py --config <subset>` runs against the private repo
-    for each of the five subsets and `publish_public.py` projects it, the live
-    server answers the lunar tools with "no Hijri date columns in this dataset
-    revision".
+  - [x] **Run the pipeline script and re-publish.** Done: all five subsets carry
+    the columns on the Hub. On 2026-12-26 they dated 16,579 of 16,715 articles,
+    1,769 of 1,805 recordings, 1,244 of 1,501 publications, 19 of 28 documents
+    and all 30 photographs. The rest have no exact day in `pub_date`.
 
 ### Index (7,397 rows)
 

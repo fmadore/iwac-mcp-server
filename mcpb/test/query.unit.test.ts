@@ -75,7 +75,7 @@ describe("resolveLimit / limitWarning", () => {
   // with `with_description`) is indistinguishable from a documentation bug
   // unless the warning says why it applied.
   it("carries the reason for a per-call maximum into the warning", () => {
-    const warn = limitWarning(resolveLimit(100, 10, 25, "`with_description` adds a ~500-char abstract per row."));
+    const warn = limitWarning(resolveLimit(100, 10, 25, { reason: "`with_description` adds a ~500-char abstract per row." }));
     assert.match(String(warn.limit_warning), /maximum 25/);
     assert.match(String(warn.limit_warning), /with_description/);
     // No reason, no trailing sentence — the wording stays as it was.

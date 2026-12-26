@@ -5,6 +5,7 @@ import { ensureView, query, queryScalarSingle, viewName } from "../../db.js";
 import type { Subset } from "../../config.js";
 import { CHARTS_UI_META, VIEW } from "../appUi.js";
 import { COUNTRIES, emptySelectionNote, errorResult, joinNotes, limitSentence, resolveLimit, sourceYears, toolMeta, validateEnum, type Server } from "../_shared.js";
+import { unevenTextNote } from "../shared/textCoverage.js";
 import { AGG_SUBSETS, filterInputs, selectionFilters, withScope } from "./shared.js";
 
 const TOPIC_OUTPUT = z.object({
@@ -36,7 +37,7 @@ export function registerTopicsTools(server: Server): void {
       inputSchema: z.strictObject({
         subset: z.string().optional().describe("articles (default) | publications | references"),
         ...filterInputs(),
-        min_prob: z.number().optional().describe("0-1; keep only assignments at or above this probability"),
+        min_prob: z.number().min(0).max(1).optional().describe("Keep only assignments at or above this probability"),
         over_time: z.boolean().optional().describe("Also return per-year counts for the leading topics"),
         top_n: z.number().int().optional().describe("Topics given their own band in over_time (default 8, max 15)"),
       }),
@@ -50,7 +51,7 @@ export function registerTopicsTools(server: Server): void {
       if (country.err) return errorResult(country.err);
 
       const schema = await ensureView(subset);
-      if (!schema.has("lda_topic_label")) {
+      if (!["lda_topic_label", "lda_topic_id", "lda_topic_prob"].every((col) => schema.has(col))) {
         return errorResult({
           error: `Subset '${subset}' carries no LDA topic columns in this dataset revision`,
         });
@@ -71,9 +72,9 @@ export function registerTopicsTools(server: Server): void {
         // its own, and -1 is the outlier marker in the pipeline's convention.
         const topicWhere = [...where, `NULLIF(trim(lda_topic_label), '') IS NOT NULL`, `coalesce(lda_topic_id, 0) <> -1`];
         const topicParams = [...params];
-        if (typeof args.min_prob === "number" && Number.isFinite(args.min_prob)) {
+        if (args.min_prob !== undefined) {
           topicWhere.push(`coalesce(lda_topic_prob, 0) >= ?`);
-          topicParams.push(Math.max(0, Math.min(1, args.min_prob)));
+          topicParams.push(args.min_prob);
         }
         const topicWhereSql = `WHERE ${topicWhere.join(" AND ")}`;
 
@@ -124,12 +125,17 @@ export function registerTopicsTools(server: Server): void {
           );
           // Everything past the top N collapses into one band rather than being
           // dropped: a stacked area whose bands do not sum to the total lies.
+          // An item without a usable date fits no band, so it is counted apart.
           const OTHER = "(other topics)";
+          let undated = 0;
           const leadingSet = new Set(leading);
           const series: Record<string, Record<string, number>> = {};
           const periods = new Set<string>();
           for (const r of perYear) {
-            if (r.bucket == null) continue;
+            if (r.bucket == null) {
+              undated += Number(r.c);
+              continue;
+            }
             const bucket = String(r.bucket);
             periods.add(bucket);
             const key = leadingSet.has(String(r.label)) ? String(r.label) : OTHER;
@@ -180,15 +186,14 @@ export function registerTopicsTools(server: Server): void {
           const lastPeriod = sortedPeriods.at(-1);
           payload.span = firstPeriod !== undefined && lastPeriod !== undefined ? [firstPeriod, lastPeriod] : [];
           payload.trend_by_topic = shape;
-          payload.note =
+          payload.note = joinNotes(
+            limitSentence(top, "top_n"),
+            rows.length > topN &&
+              `Over-time bands cover the ${topN} largest topics; the remaining ${rows.length - topN} are summed into "${OTHER}".`,
+            undated > 0 && `Without a usable date, and so in no band: ${undated} of the ${classified} classified items.`,
             `Per-topic trends are summarised (first/last/peak/median year); the full per-year series is rendered ` +
-            `in the chart. Call get_temporal_distribution with a subject or keyword filter for a year-by-year table.`;
-          if (rows.length > topN) {
-            payload.note =
-              `Over-time bands cover the ${topN} largest topics; the remaining ${rows.length - topN} are summed ` +
-              `into "${OTHER}" so the bands still total the classified count. ${payload.note}`;
-          }
-          payload.note = joinNotes(limitSentence(top, "top_n"), payload.note);
+              `in the chart. Call get_temporal_distribution with a subject or keyword filter for a year-by-year table.`,
+          );
           viewOnly = { periods: sortedPeriods, series_by_topic: series };
         }
 
@@ -203,7 +208,12 @@ export function registerTopicsTools(server: Server): void {
             ` and are not in the distribution.` +
             (payload.note ? ` ${payload.note}` : "");
         }
-        payload.note = joinNotes(await emptySelectionNote(subset, schema, total, args), filters.note, payload.note);
+        payload.note = joinNotes(
+          await emptySelectionNote(subset, schema, total, args),
+          filters.note,
+          args.keyword && args.over_time && (await unevenTextNote(subset, schema, ["decade"], filters.others)),
+          payload.note,
+        );
         return viewOnly ? chartViewResult(payload, viewOnly) : chartResult(payload);
       });
     },

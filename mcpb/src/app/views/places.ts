@@ -149,6 +149,7 @@ export function placesView(p: PlacesPayload): ViewResult {
       { title: "Named but not on the map", body: elsewhereChart },
     ]),
     notes: [
+      p.note,
       countryLevel.length > 0 &&
         `Country names are geocoded to a centroid, so they would otherwise draw as one huge bubble in each ` +
           `country's middle — meaning "named this often" — directly on top of shading that means "published ` +

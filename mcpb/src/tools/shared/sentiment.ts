@@ -99,16 +99,17 @@ export const SENTIMENT_MODELS: SentimentModel[] = [
  * Generation 1's three ids, plus the product-line shorthands whose generation-2
  * namesake does not exist: `gemini` (the Gemini slot ran in generation 1 only —
  * Gemma 4 31B holds the Google slot now, but it is not Gemini) and `ministral`
- * (a distinct Mistral product line from Mistral Small).
+ * (a distinct Mistral product line from Mistral Small). Each text continues the
+ * sentence "Model '<handle>' is ..." (unknownModelError).
  */
 export const RETIRED_SENTIMENT_MODELS: Record<string, string> = {
   "gemini-3-flash-preview": "generation 1, dropped from this server",
   "gpt-5-mini": "generation 1, dropped from this server",
   "ministral-14b-2512": "generation 1, dropped from this server",
   gemini:
-    "the Gemini slot scored the corpus in generation 1 only; generation 2's Google-family member is " +
+    "from generation 1 only; generation 2's Google-family member is " +
     "gemma-4-31b-it, a different model line: ask for it by name (or use the shorthand 'google')",
-  ministral: "Ministral 14B is generation 1; Mistral Small 2603 is a different model, ask for it by name",
+  ministral: "Ministral 14B, from generation 1; Mistral Small 2603 is a different model, ask for it by name",
 };
 
 /**
@@ -190,6 +191,22 @@ export function retiredSentimentModel(input: string): string | undefined {
 }
 
 /**
+ * The error for a handle that resolves to no model. A retired one names a real
+ * annotator that this server no longer serves, so it gets its own error rather
+ * than the generic one, and is never quietly re-pointed at the same vendor's
+ * successor, which scored the corpus differently.
+ */
+export function unknownModelError(input: string): { error: string; valid_values: string[] } {
+  const retired = retiredSentimentModel(input);
+  return {
+    error: retired
+      ? `Model '${input}' is ${retired}. This server serves the generation-2 campaign only.`
+      : `Invalid model: ${input}`,
+    valid_values: SENTIMENT_MODEL_IDS,
+  };
+}
+
+/**
  * The panel's own conclusion, precomputed upstream and merely served here.
  *
  * NOT a model, and deliberately not a member of SENTIMENT_MODELS: no annotator
@@ -208,9 +225,9 @@ export function retiredSentimentModel(input: string): string | undefined {
  *  - polarity and centrality are MAJORITY LABELS. Empty means one of two
  *    different things — no majority formed, or fewer than two models voted —
  *    and only CONSENSUS_DISPUTE_COL tells them apart. Empty NEVER means "not computed".
- *  - subjectivity is a MEDIAN RANK on the 1-5 scale stored as a float. A median
- *    resolves whenever at least one model voted, so its coverage is HIGHER than
- *    the majority fields', and an even number of voters yields a half-rank
+ *  - subjectivity is a MEDIAN RANK on the 1-5 scale stored as a float. From two
+ *    votes on a median always resolves, so its coverage is HIGHER than the
+ *    majority fields', and an even number of voters yields a half-rank
  *    (1.5, 2.5, …) that maps to no label at all. Never render it as a label,
  *    and never join it to SUBJECTIVITY_VALUES.
  *

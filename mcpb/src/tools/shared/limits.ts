@@ -12,7 +12,7 @@ export function capOffset(v: number | undefined): number {
 }
 
 /**
- * A limit clamped to [1, max] that REMEMBERS the original request, so a tool can
+ * A limit clamped to [min, max] that REMEMBERS the original request, so a tool can
  * surface a visible cap (`requested_limit` + `limit_warning`) instead of silently
  * truncating. A list that quietly returns 200 of the 500 rows asked for reads as
  * "that's all there is" — the opposite of what happened.
@@ -26,6 +26,7 @@ export interface ResolvedLimit {
   value: number;
   requested: number | undefined;
   capped: boolean;
+  min: number;
   max: number;
   /** Why this call's maximum is lower than the tool's documented one, when it
    * is. Without it, a caller who asked for 100 and got 25 has no way to tell a
@@ -33,15 +34,20 @@ export interface ResolvedLimit {
   reason?: string;
 }
 
-export function resolveLimit(v: number | undefined, def: number, max: number, reason?: string): ResolvedLimit {
-  const value = Math.max(1, Math.min(v ?? def, max));
-  return { value, requested: v, capped: v !== undefined && v !== value, max, reason };
+export function resolveLimit(
+  v: number | undefined,
+  def: number,
+  max: number,
+  { min = 1, reason }: { min?: number; reason?: string } = {},
+): ResolvedLimit {
+  const value = Math.max(min, Math.min(v ?? def, max));
+  return { value, requested: v, capped: v !== undefined && v !== value, min, max, reason };
 }
 
 /** One sentence saying that `name` was clamped, or "" when it was not. */
 export function limitSentence(limit: ResolvedLimit, name = "limit"): string {
   if (!limit.capped || limit.requested === undefined) return "";
-  const bound = limit.requested > limit.max ? `exceeds the maximum ${limit.max}` : "is below the minimum 1";
+  const bound = limit.requested > limit.max ? `exceeds the maximum ${limit.max}` : `is below the minimum ${limit.min}`;
   return `Requested ${name} ${limit.requested} ${bound}; applied ${limit.value}.${limit.reason && limit.requested > limit.max ? ` ${limit.reason}` : ""}`;
 }
 

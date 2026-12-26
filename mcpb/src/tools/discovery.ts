@@ -2,8 +2,8 @@ import { INVALID_PARAMS, ProtocolError, ResourceTemplate } from "@modelcontextpr
 import { ALL_SUBSETS, config, type Subset } from "../config.js";
 import { ensureView, query, queryScalarSingle, viewName } from "../db.js";
 import { requestProvenance } from "../provenance.js";
-import { withRequest } from "../request.js";
 import type { Server } from "./_shared.js";
+import { withResourceRead } from "./shared/failures.js";
 import { SUBSET_FIELDS, TEXT_COLS } from "./shared/fields.js";
 import { bodyColumn, embeddingColumn } from "./shared/research.js";
 import { SENTIMENT_MODELS, sentimentCols } from "./shared/sentiment.js";
@@ -36,7 +36,7 @@ export function registerDiscoveryResource(server: Server): void {
     const subset = variables.subset;
     if (typeof subset !== "string" || !(ALL_SUBSETS as string[]).includes(subset))
       throw new ProtocolError(INVALID_PARAMS, "Unknown IWAC dataset subset");
-    return withRequest(context.mcpReq.signal, async () => {
+    return withResourceRead(context.mcpReq.signal, async () => {
       const selected = subset as Subset;
       const schema = await ensureView(selected);
       const view = viewName(selected);

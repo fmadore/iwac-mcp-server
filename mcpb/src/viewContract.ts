@@ -258,6 +258,10 @@ export interface SemanticMapPayload extends ChartPayloadBase {
   total_matches?: number;
   projected?: number;
   color_by?: string;
+  /** The model whose labels colour the points, when they are coloured by polarity. */
+  polarity_model?: string;
+  /** Projected items without a `color_by` value, which `groups` cannot count. */
+  ungrouped?: number;
   explained_variance?: number[];
   points?: SemanticPoint[];
 }
@@ -406,6 +410,20 @@ export interface ResearchPayload<R extends Record<string, unknown> = Record<stri
   rows: R[];
   total_matches: number;
 }
+/** UTF-16 units of text a concordance context keeps on each side of its match. */
+export const CONTEXT_CHARS = 200;
+
+export interface ConcordanceContext {
+  term: string;
+  match: string;
+  /** Absent, like every empty value, when the match opens or closes the text. */
+  left?: string;
+  right?: string;
+  /** UTF-16 offsets into the stored body; absent if normalization changed it. */
+  start?: number;
+  end?: number;
+  offset_unit?: "utf16";
+}
 export interface RecordRow extends Record<string, unknown> {
   id?: string;
   title?: string;
@@ -414,10 +432,9 @@ export interface RecordRow extends Record<string, unknown> {
   newspaper?: string;
   url?: string;
   alternate_titles?: string;
-  excerpts?: string[];
   matched_terms?: string[];
   match_count?: number;
-  contexts?: Record<string, unknown>[];
+  contexts?: ConcordanceContext[];
   source_field?: string;
   source_text_sha256?: string;
   source_offsets_available?: boolean;

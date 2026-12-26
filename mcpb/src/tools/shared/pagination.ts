@@ -1,6 +1,6 @@
 import { query, queryScalarSingle, viewName, type Bindable, type Row } from "../../db.js";
 import type { Subset } from "../../config.js";
-import { tagNamesSql, withoutTitles } from "./authority.js";
+import { tagNamesSql, unquoted, withoutTitles } from "./authority.js";
 import { labelledBy } from "./fields.js";
 import { equalsFilterIfExists, MAX_KEYWORD_TERMS } from "./filters.js";
 import { foldedEquals, foldSql, foldText, foldTextSql, substringMatch, wholeWordPattern } from "./fold.js";
@@ -51,6 +51,17 @@ function rowChars(row: unknown): number {
   return JSON.stringify(row, (_key, value) => (typeof value === "bigint" ? Number(value) : value)).length + 1;
 }
 
+/** The rows of a page up to the one that would pass PAGE_CHAR_BUDGET. The first
+ * always stays, so a page can never come back empty while matches remain. */
+export function withinPageBudget<T>(rows: T[]): T[] {
+  let chars = 0;
+  const end = rows.findIndex((row, i) => {
+    chars += rowChars(row);
+    return i > 0 && chars > PAGE_CHAR_BUDGET;
+  });
+  return end < 0 ? rows : rows.slice(0, end);
+}
+
 export async function paginated<T>(
   countSql: string,
   countParams: Bindable[],
@@ -67,19 +78,11 @@ export async function paginated<T>(
     query(pageSql, pageParams),
   ]);
   const total = Number(rawTotal ?? 0);
-  // Keep rows until the next would pass the budget; the first row always
-  // stays, so a page can never come back empty while matches remain.
-  const results: T[] = [];
-  let chars = 0;
-  for (const row of rows as unknown as T[]) {
-    // Shape the row first: the budget must measure what the caller returns,
-    // not columns it reads and then drops (#71).
-    transform?.(row);
-    const size = rowChars(row);
-    if (results.length && chars + size > PAGE_CHAR_BUDGET) break;
-    results.push(row);
-    chars += size;
-  }
+  // Shape the rows first: the budget must measure what the caller returns,
+  // not columns it reads and then drops (#71).
+  const shaped = rows as unknown as T[];
+  if (transform) shaped.forEach(transform);
+  const results = withinPageBudget(shaped);
   const limited = results.length < rows.length;
   const hasMore = offset + results.length < total;
   const env: PaginationEnvelope<T> = {
@@ -185,7 +188,8 @@ async function closeNames(
   const typed = value.trim();
   const own = substring ? { sql: substring.sql("value"), param: substring.param } : { sql: foldedEquals("value"), param: typed };
   // "Président Compaoré" is close to Compaoré, not to every president.
-  const name = withoutTitles(typed) ?? typed;
+  const name = withoutTitles(typed) ?? unquoted(typed);
+  if (!name) return [];
   const words = name.split(/\s+/).slice(0, MAX_KEYWORD_TERMS).map((word) => wholeWordPattern(foldText(word)));
   const holds = words.map(() => `regexp_matches(${foldTextSql("value")}, ?)`).join(" AND ");
   const rows = await query(

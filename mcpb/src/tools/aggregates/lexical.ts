@@ -1,9 +1,10 @@
 import type { ChartPayload } from "../../viewContract.js";
 import { chartResult } from "../shared/chartResults.js";
 import { z } from "zod";
-import { ensureView, q, query, queryScalarSingle, viewName } from "../../db.js";
+import { ensureView, q, query, queryOne, queryScalarSingle, viewName } from "../../db.js";
 import { CHARTS_UI_META, VIEW } from "../appUi.js";
 import { COUNTRIES, emptySelectionNote, errorResult, joinNotes, limitSentence, resolveLimit, sourceYears, toolMeta, validateEnum, type Server } from "../_shared.js";
+import { unevenTextNote } from "../shared/textCoverage.js";
 import { filterInputs, selectionFilters, withScope } from "./shared.js";
 
 const GROUP_FIELDS = ["year", "newspaper", "country"] as const;
@@ -31,7 +32,7 @@ export function registerLexicalTools(server: Server): void {
       inputSchema: z.strictObject({
         group_by: z.string().optional().describe("year (default) | newspaper | country"),
         ...filterInputs(),
-        top_n: z.number().int().optional().describe("Groups returned when grouping by newspaper (default 20, max 60)"),
+        top_n: z.number().int().optional().describe("Newspapers or countries returned (default 20, max 60)"),
       }),
       outputSchema: LEXICAL_OUTPUT,
     },
@@ -89,14 +90,17 @@ export function registerLexicalTools(server: Server): void {
 
         const order = groupBy === "year" ? "ORDER BY grp" : `ORDER BY items DESC, grp LIMIT ${topN}`;
         // Three independent scans of the same filter, run side by side.
-        const [rows, rawTotal, rawExcluded] = await Promise.all([
+        const [rows, totals, rawExcluded] = await Promise.all([
           query(
             `SELECT ${groupExpr} AS grp, COUNT(*) AS items, ${selects}
              FROM ${viewName("articles")} ${whereSql}
              GROUP BY 1 HAVING ${groupExpr} IS NOT NULL ${order}`,
             params,
           ),
-          queryScalarSingle<number | bigint>(`SELECT COUNT(*) FROM ${viewName("articles")} ${whereSql}`, params),
+          queryOne(
+            `SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE ${groupExpr} IS NULL) AS ungrouped FROM ${viewName("articles")} ${whereSql}`,
+            params,
+          ),
           schema.has("language") && schema.has("Lisibilite_OCR")
             ? queryScalarSingle<number | bigint>(
                 `SELECT COUNT(*) FROM ${viewName("articles")} ${whereSql}${whereSql ? " AND" : " WHERE"} ` +
@@ -106,7 +110,8 @@ export function registerLexicalTools(server: Server): void {
               )
             : 0,
         ]);
-        const total = Number(rawTotal ?? 0);
+        const total = Number(totals?.n ?? 0);
+        const ungrouped = Number(totals?.ungrouped ?? 0);
         const excluded = Number(rawExcluded ?? 0);
 
         const payload: z.output<typeof LEXICAL_OUTPUT> & ChartPayload<"lexical"> & Record<string, unknown> = {
@@ -139,8 +144,10 @@ export function registerLexicalTools(server: Server): void {
         const note = joinNotes(
           await emptySelectionNote("articles", schema, total, args),
           filters.note,
+          args.keyword && (await unevenTextNote("articles", schema, [groupBy === "year" ? "decade" : groupBy], filters.others)),
           groupBy !== "year" && limitSentence(top, "top_n"),
-          groupBy === "newspaper" && rows.length >= topN && `Newspapers listed: the top ${topN} by matching items.`,
+          groupBy !== "year" && rows.length >= topN && `${groupBy === "newspaper" ? "Newspapers" : "Countries"} listed: the top ${topN} by matching items.`,
+          ungrouped > 0 && `Without a ${groupBy === "year" ? "usable date" : groupBy}, and so in no group: ${ungrouped} of the ${total} matching items.`,
         );
         if (note) payload.note = note;
         return chartResult(payload);

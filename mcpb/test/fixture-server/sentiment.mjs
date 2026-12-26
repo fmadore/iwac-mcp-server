@@ -127,6 +127,11 @@ export async function sentimentChecks({ call }) {
       if (p.polarity_distribution?.[""] !== undefined) return "the no-majority rows must not be a bucket";
       if (p.coverage?.polarity !== 5) return `polarity consensus should cover 5, got ${JSON.stringify(p.coverage)}`;
       if (p.coverage?.centrality !== 5) return `centrality consensus should cover 5, got ${JSON.stringify(p.coverage)}`;
+      // Every row here has two votes or more, so each gap is a split panel.
+      if (p.coverage.polarity_no_majority !== 1 || p.coverage.centrality_no_majority !== 1)
+        return `one split per label field, got ${JSON.stringify(p.coverage)}`;
+      if (p.coverage.polarity_under_two_votes !== 0 || p.coverage.centrality_under_two_votes !== 0)
+        return `no fixture row lacks votes, got ${JSON.stringify(p.coverage)}`;
       // The asymmetry that makes consensus more than a fourth model: subjectivity
       // is a MEDIAN, so it resolves where a majority cannot form. If this ever
       // equals the label fields, the median has been reduced to a vote.

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ensureView, q, query, queryOne, viewName, viewGeneration } from "../../db.js";
 import type { Subset } from "../../config.js";
 import { foldSql } from "../shared/fold.js";
+import { unevenTextNote } from "../shared/textCoverage.js";
 import { CHARTS_UI_META, VIEW } from "../appUi.js";
 import { COUNTRIES, emptySelectionNote, errorResult, joinNotes, limitSentence, resolveLimit, rowsToMap, toolMeta, validateEnum, type Server } from "../_shared.js";
 import { AGG_SUBSETS, explode, filterInputs, selectionFilters, withScope } from "./shared.js";
@@ -75,8 +76,9 @@ export function registerPlacesTools(server: Server): void {
         );
 
         // The index stores coordinates as a "lat, lng" string, the same shape the
-        // images subset uses. Split rather than trust a numeric column that does
-        // not exist, and drop anything that does not parse to two finite numbers.
+        // images subset uses. Its latitude and longitude columns repeat the same
+        // values, and older revisions lack them, so the string is split and
+        // anything that does not parse to two finite numbers is dropped.
         const coordJoin = geocoded
           ? `LEFT JOIN (
                SELECT ${foldSql(q("Titre"))} AS key,
@@ -163,6 +165,7 @@ export function registerPlacesTools(server: Server): void {
           note: joinNotes(
             await emptySelectionNote(subset, schema, total, args),
             filters.note,
+            args.keyword && (await unevenTextNote(subset, schema, ["country"], filters.others)),
             limitSentence(top, "top_n"),
             mapped > places.length &&
               `Showing the ${places.length} most tagged of ${mapped} geocoded places${top.value < top.max ? `; raise top_n (max ${top.max}) for more` : ""}.`,

@@ -7,7 +7,9 @@ import { withRequest } from "../src/request.js";
 import { allTermsFilter, equalsFilterIfExists, likeFilterIfExists, pipeValueFilterIfExists, sourceYears, yearRangeFilter } from "../src/tools/shared/filters.js";
 import type { Bindable } from "../src/db.js";
 import { tokenize } from "../src/tools/search.js";
+import { resolveLimit } from "../src/tools/shared/limits.js";
 import { paginated, PAGE_CHAR_BUDGET } from "../src/tools/shared/pagination.js";
+import { SENTIMENT_MODEL_IDS } from "../src/tools/shared/sentiment.js";
 
 test("a cancelled keyword aggregate releases its scope before the next request", async () => {
   const controller = new AbortController();
@@ -22,6 +24,16 @@ test("a cancelled keyword aggregate releases its scope before the next request",
   } finally {
     await query("DROP VIEW documents");
   }
+});
+
+test("an exact filter that names no sentiment model says so and lists them", () => {
+  const refused = (exact: Record<string, string[]>) => aggregateFilters("articles", new Set(["title"]), { exact }).err;
+  const unknown = { error: "Invalid model: nobody", valid_values: SENTIMENT_MODEL_IDS };
+  assert.deepEqual(refused({ scored_by: ["nobody"] }), unknown);
+  assert.deepEqual(refused({ "polarity:nobody": ["Neutre"] }), unknown);
+  assert.match(refused({ scored_by: ["gemini"] })?.error ?? "", /generation 1 only/);
+  // A model of this panel that the revision lacks is a missing column.
+  assert.match(refused({ scored_by: ["luna"] })?.error ?? "", /not available on subset/);
 });
 
 test("blank keyword selections are rejected and excerpt helpers remain bounded", () => {
@@ -102,6 +114,12 @@ test("a keyword with nothing to look for is refused instead of selecting the who
     assert.match(allTermsFilter("articles", new Set(["title"]), where, [], keyword) ?? "", /no search term/, keyword);
     assert.equal(where.length, 0);
   }
+  // One alternative that every text contains is enough to select them all.
+  for (const [keyword, alias] of [["hadj", "\u0301"], ["hadj", " "], ["\u0301", "hadj"]] as const)
+    assert.match(
+      aggregateFilters("articles", new Set(["title"]), { keyword, keyword_aliases: ["zakat", alias] }).err?.error ?? "",
+      /search term/, JSON.stringify([keyword, alias]),
+    );
   // A literal keyword with aliases is matched as written, so it is still runnable.
   assert.equal(aggregateFilters("articles", new Set(["title"]), { keyword: '""', keyword_aliases: ["hadj"] }).err, undefined);
   // An absent or blank keyword on the per-subset tools still means "no keyword".
@@ -137,7 +155,7 @@ test("whitespace-only exact filters add no predicate instead of matching empty c
 // keyword page stopped after 5 to 7 rows. The row transform runs first.
 test("the page budget measures rows after the caller's transform", async () => {
   const sql = `SELECT i AS id, repeat('x', ${Math.ceil(PAGE_CHAR_BUDGET / 5)}) AS toc FROM range(20) t(i) ORDER BY i`;
-  const limit = { value: 20, requested: 20, capped: false, max: 50 };
+  const limit = resolveLimit(20, 20, 50);
   const raw = await paginated<Record<string, unknown>>("SELECT 20", [], sql, [], 0, limit);
   assert.ok(raw.count < 20 && raw.response_limited, "untransformed rows hit the budget");
   const shaped = await paginated<Record<string, unknown>>("SELECT 20", [], sql, [], 0, limit, (r) => {
