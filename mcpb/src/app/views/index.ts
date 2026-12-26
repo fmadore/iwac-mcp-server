@@ -70,10 +70,22 @@ function draw<K extends ViewName>(name: K, payload: BasePayload, options: ViewOp
   return isTagged(payload, name) ? VIEWS[name](payload, options) : undefined;
 }
 
+/**
+ * The tool's `note` belongs under its chart, whichever view drew it and even
+ * when there was nothing to draw: it names the tag a subject was read as, the
+ * text a keyword could not reach, and the close spellings to try. A view may
+ * place it among its own notes; one that does not mention it must not lose it.
+ */
+function withToolNote(result: ViewResult, note: string | undefined): ViewResult {
+  const notes = result.notes ?? [];
+  return !note || notes.includes(note) ? result : { ...result, notes: [...notes, note] };
+}
+
 /** Render a payload with the view its tag names, or undefined for an unknown tag. */
 export function renderView(payload: BasePayload, options: ViewOptions): ViewResult | undefined {
   const name = payload.view;
   // isViewName rejects inherited keys ("toString"), so a hostile tag cannot
   // reach Object.prototype through the registry lookup.
-  return name !== undefined && isViewName(name) ? draw(name, payload, options) : undefined;
+  const result = name !== undefined && isViewName(name) ? draw(name, payload, options) : undefined;
+  return result && withToolNote(result, payload.note);
 }

@@ -69,14 +69,14 @@ Several aggregates can answer the same question. Choose one, not all.
 - **Topics** come from a model fitted to the full text of each subset (30 topics for articles). They say what a piece is about, whatever words it uses, but the labels are only their top terms. The mean assignment probability is 0.34, so `min_prob: 0.5` is already strict. Compare within a subset, never across.
 - **Lexical metrics** cover nearly every article, including those without public text. Richness is already independent of length. Readability is calibrated for French.
 - **Similar items:** scores run high in this space (0.7 between unrelated articles). From 0.97 a pair is usually the same story reprinted. Below that, trust the rank and not the value. For articles and documents the first ten are the list published on islam.zmo.de (`neighbours_source`).
-- **The semantic map** is a rough projection: read `explained_variance` first, and never call two items similar because they lie close together.
+- **The semantic map** is a rough projection: read `explained_variance` first, and never call two items similar because they lie close together. Polarity colours are one model's labels (`polarity_model`); `ungrouped` counts the points that have no value.
 - **Sentiment:** see section 5 of `biases-and-limitations.md` before quoting any figure.
 
 ## `explore_corpus`
 
 One `selection` (keyword, aliases, country, newspaper, tag, dates, `exact`) serves every mode:
 
-- `items` and `concordance` for reading. The concordance lists the items whose text holds the word (`listed_matches`), with up to three contexts each; a `note` counts the items matched by title, tag or abstract alone. Contexts are leads, not quotations: open the source.
+- `items` and `concordance` for reading. The concordance lists the items whose text holds the word (`listed_matches`), with up to three contexts each; a `note` counts the items matched by title, tag or abstract alone, and says where to read on when a page stops early. Contexts are leads, not quotations: open the source.
 - `coverage`: the holdings by outlet and year. `attention`: publication countries against places named. `aliases`: a search of the index that returns each record's other names, to add to `keyword_aliases` yourself.
 - `compare` needs a second selection as `comparison`, and gives both over the same denominators.
 - `bibtex`, `csl_json` and `manifest` export the page, or up to 5,000 items as one file with `link: true`. Exports keep the filters and dataset provenance. Records with unusual types or missing fields deserve a look before publication.

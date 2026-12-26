@@ -26,12 +26,13 @@ import { fit, fmtInt, fmtShare, setChartWidth, textWidth, THOUSANDS_SEP } from "
 import { axisTicks, timeAxis } from "../src/app/timeAxis.js";
 import { lunarView } from "../src/app/views/lunar.js";
 import { placesView } from "../src/app/views/places.js";
-import { attentionView, comparisonView } from "../src/app/views/research.js";
+import { attentionView, comparisonView, recordsView } from "../src/app/views/research.js";
+import { semanticMapView } from "../src/app/views/semanticMap.js";
 import { sentimentView } from "../src/app/views/sentiment.js";
 import type { ViewResult } from "../src/app/shell.js";
 import { carryFilters, temporalView } from "../src/app/views/temporal.js";
 import { topicsView } from "../src/app/views/topics.js";
-import { VIEWS } from "../src/app/views/index.js";
+import { renderView, VIEWS } from "../src/app/views/index.js";
 import { VIEW } from "../src/tools/appUi.js";
 import { at } from "./_must.js";
 
@@ -617,6 +618,35 @@ describe("view design rules", () => {
     assert.match(noteText(view), /\(undated\) \(4 selected items\)/);
   });
 
+  it("a comparison adds up cells that share a name", () => {
+    const cell = (topic_model: string, count: number) =>
+      ({ selection: "A", field: "lda_topic_id", value: "3: islam - femme", topic_id: "3", topic_model, count, share: count / 10 });
+    const view = comparisonView({
+      view: "comparison", subset: "references", filters: {}, total_matches: 10, overlap: 0,
+      selections: [{ label: "A", filters: {}, total: 10 }, { label: "B", filters: {}, total: 0 }],
+      rows: [cell("fr", 4), cell("en", 2)],
+    });
+    assert.match(view.body, /A[^<]*60(\.0)?%/, "the second model's topic was dropped");
+  });
+
+  it("a concordance quotes its contexts, with an ellipsis only where the text goes on", async () => {
+    const view = recordsView({
+      view: "records", mode: "concordance", subset: "articles", filters: { keyword: "imam" }, total_matches: 2,
+      rows: [
+        // The server drops empty strings, so a text opening on its match has no `left`.
+        { id: "articles:1", contexts: [{ term: "imam", match: "Imam", right: ` ${"a".repeat(199)}` }] },
+        { id: "articles:2", contexts: [{ term: "imam", match: "imam", left: `${"b".repeat(199)} `, right: " parle." }] },
+        { id: "articles:3", contexts: [] },
+      ],
+    });
+    const quotes = [...view.body.matchAll(/<blockquote[^>]*>([^<]*)</g)].map((m) => m[1]);
+    const expected = [`Imam ${"a".repeat(199)}...`, `...${"b".repeat(199)} imam parle.`];
+    assert.deepEqual(quotes, expected);
+    assert.match(view.body, /No literal match in available body text/);
+    const exported = await downloadCsv(view);
+    for (const quote of expected) assert.ok(exported.includes(quote), "the CSV lost its excerpts column");
+  });
+
   it("attention draws the most-mentioned places and says how many it left out", () => {
     const rows = Array.from({ length: 60 }, (_, i) => ({ origin: "Benin", destination: `Lieu ${i}`, count: 60 - i, denominator: 100 }));
     const view = attentionView({ view: "attention", subset: "articles", filters: {}, total_matches: 100, rows, omitted_cells: 2329 }, {});
@@ -632,5 +662,108 @@ describe("view design rules", () => {
       subjectivity: { distribution: { Mixte: 1 }, mean_rank: 3, median_rank: 3, rank_scale: "1 = Très objectif … 5 = Très subjectif; derived here, not stored" },
     });
     assert.ok(noteText(view).includes("averaged (1 = Très objectif … 5 = Très subjectif): mean rank 3, median 3."));
+  });
+
+  // The note is where an answer says which tag a subject was read as, how much
+  // text a keyword could reach and what to try when nothing matched. The map and
+  // the sentiment charts never showed it, and most charts of nothing dropped it.
+  it("every view shows the tool's note once, even with nothing to draw", () => {
+    const note = "Close stored subject values: Ramadan | Ramadan market.";
+    for (const name of Object.values(VIEW)) {
+      const view = renderView(
+        { view: name, note, subset: "articles", filters: {}, rows: [], selections: [], total_matches: 0, id: "articles:1", title: "t", text: "t", url: "" },
+        {},
+      );
+      assert.ok(view, `${name} drew nothing`);
+      assert.equal((view.notes ?? []).filter((n) => n === note).length, 1, `${name} does not show the note once`);
+      assert.ok(!view.body.includes("Close stored"), `${name} repeats the note in its body`);
+    }
+    const drawn = placesView({ view: "places", note, places: [{ place: "Lomé", count: 3, lat: 6.13, lng: 1.22 }] });
+    assert.equal(drawn.notes?.[0], note, "what was selected comes before how to read the map");
+  });
+
+  it("a lunar share names the items it is a share of", () => {
+    const share = (normalize_by: string) =>
+      lunarView({ view: "lunar", normalize_by, distribution: { "09": 2 }, denominators: { all: { "09": 10 } } });
+    const readable = share("searchable");
+    assert.ok(readable.body.includes("Share of items with full text (%)"));
+    assert.match(noteText(readable), /of all items with full text in scope/);
+    assert.ok(!/collection items/.test(readable.body + noteText(readable)));
+    const all = share("scope");
+    assert.ok(all.body.includes("Share of collection items (%)"));
+    assert.match(noteText(all), /of all collection items in scope/);
+  });
+
+  it("the semantic map names its polarity model and explains its grey points", () => {
+    const view = semanticMapView({
+      view: "semanticMap", subset: "articles", filters: {}, color_by: "polarity", polarity_model: "claude-haiku-5-5",
+      points: [{ id: "1", group: "Neutre", x: 0, y: 0 }, { id: "2", group: "Positif", x: 1, y: 1 }, { id: "3", group: "", x: 1, y: 0 }],
+    });
+    assert.equal(view.chips?.coloured_by, "Polarity (claude-haiku-5-5)");
+    assert.match(view.body, /background:var\(--muted\)"><\/span>\(no value\)/);
+    const full = semanticMapView({
+      view: "semanticMap", color_by: "country", points: [{ id: "1", group: "Benin", x: 0, y: 0 }, { id: "2", group: "Togo", x: 1, y: 1 }],
+    });
+    assert.equal(full.chips?.coloured_by, "Countries");
+    assert.ok(!full.body.includes("no value") && full.body.includes("Togo</li>"));
+  });
+});
+
+describe("sentiment view", () => {
+  const consensus = {
+    view: "sentiment", model: "consensus", total_articles: 16715,
+    polarity_distribution: { Neutre: 6000, Positif: 4463 },
+    centrality_distribution: { Central: 10995 },
+    coverage: { matched_articles: 16715, polarity: 10463, polarity_no_majority: 1835, polarity_under_two_votes: 4417 },
+    subjectivity_median_rank: { scored: 12078, mean: 2.2, median: 2 },
+    disputed: { polarite: 1835, centralite: 1303, subjectivite: 4247, any: 6126 },
+  };
+
+  // The live corpus: 4,417 articles too few models read were called split too,
+  // next to a line counting 1,835 splits.
+  it("keeps a split panel apart from articles too few models read", () => {
+    const view = sentimentView(consensus);
+    const notes = noteText(view);
+    assert.ok(notes.includes(`${fmtInt(1835)} matching articles reached NO majority on polarity`), notes);
+    assert.ok(notes.includes(`${fmtInt(4417)} matching articles had fewer than two votes`), notes);
+    assert.ok(!notes.includes(fmtInt(6252)), "the two reasons are added up as one");
+    assert.ok(notes.includes(`known for ${fmtInt(12078)} matching articles`), notes);
+    assert.ok(!/where a majority label could not form/.test(notes), "every article with a median is said to lack a majority");
+    // Nobody scored a consensus, and its reader has already asked for the panel.
+    assert.ok(view.body.includes(">decided<") && !view.body.includes(">scored<"));
+    assert.ok(!notes.includes("Ask for all of them"));
+  });
+
+  it("says which of three nothings it found", () => {
+    const body = (extra: object) => sentimentView({ view: "sentiment", model: "m", ...extra }).body;
+    assert.match(body({ total_articles: 0, polarity_distribution: {} }), /No article matches this selection/);
+    assert.match(body({ total_articles: 0, by_model: { a: {}, b: {} } }), /No article matches this selection/);
+    assert.match(body({ total_articles: 4, polarity_distribution: {}, centrality_distribution: {} }), /m scored none of the matching articles/);
+    assert.match(body({ total_articles: 4 }), /carries no AI sentiment columns/);
+    const recent = sentimentView({
+      view: "sentiment", model: "consensus", total_articles: 4, polarity_distribution: {}, centrality_distribution: {},
+      coverage: { polarity: 0, polarity_no_majority: 0, polarity_under_two_votes: 4 },
+    });
+    assert.match(recent.body, /no majority on any matching article/);
+    assert.match(noteText(recent), /^4 matching articles had fewer than two votes/);
+  });
+
+  it("claims independence from public text only without a keyword", () => {
+    const notes = (filters: Record<string, unknown>, total_articles = 3) =>
+      noteText(sentimentView({ view: "sentiment", model: "m", total_articles, filters, polarity_distribution: { Neutre: 3 } }));
+    assert.match(notes({ country: "Togo", keyword: null }), /are not affected by the OCR coverage limit\./);
+    assert.match(notes({}, 5), /the reconciliation above is the only coverage gap/);
+    const searched = notes({ keyword: "ramadan" });
+    assert.match(searched, /depend on the OCR coverage limit/);
+    assert.ok(!searched.includes("not affected"));
+  });
+
+  it("does not say the panel left subjectivity without a value", () => {
+    const view = sentimentView({
+      view: "sentiment", model: "all", total_articles: 9, models: ["a", "b"],
+      by_model: { a: { polarity_distribution: { Neutre: 9 } }, b: { polarity_distribution: { Neutre: 9 } } },
+      consensus: { polarity_distribution: { Neutre: 8 }, coverage: { polarity: 8 }, disputed: { polarite: 1, subjectivite: 5 } },
+    });
+    assert.match(noteText(view), /The panel split on polarite 1 · subjectivite 5\. .*the subjectivity median still resolves/);
   });
 });

@@ -1,12 +1,5 @@
 import { provenanceSummary, requestProvenance, PROVENANCE_META_KEY } from "../provenance.js";
-import {
-  datasetsStillLoading,
-  preparationsStillRunning,
-  type ProgressReporter,
-  REQUEST_DEADLINE_MS,
-  requestDeadlineExpired,
-  withRequest,
-} from "../request.js";
+import { type ProgressReporter, REQUEST_DEADLINE_MS, withRequest } from "../request.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { registerArticleTools } from "./articles.js";
 import { registerSentimentTools } from "./sentiment.js";
@@ -26,6 +19,7 @@ import { registerPrompts } from "../prompts.js";
 import { errorResult, type Server } from "./_shared.js";
 import { config } from "../config.js";
 import { allowedTools } from "../toolProfiles.js";
+import { deadlineFailure, memoryFailure, type RequestFailure } from "./shared/failures.js";
 import { MAX_INPUT_STRING_CHARS, overlongString } from "./shared/limits.js";
 
 export { MAX_INPUT_STRING_CHARS, overlongString };
@@ -65,71 +59,7 @@ type ToolCallback = Parameters<McpServer["registerTool"]>[2];
 type ToolExtra = Parameters<ToolCallback>[1];
 type ToolOutcome = Awaited<ReturnType<ToolCallback>>;
 
-/** True for the errors a call's own deadline produces: the aborted signal's
- * reason (also what an aborted fetch throws), a DuckDB statement interrupted
- * by withConnection, and a wait in the query queue cut short. */
-function isAbortLike(err: unknown): boolean {
-  const e = err as { name?: unknown; message?: unknown } | undefined;
-  return (
-    e?.name === "TimeoutError" ||
-    e?.name === "AbortError" ||
-    /\binterrupt|cancelled while queued/i.test(String(e?.message ?? ""))
-  );
-}
-
-/**
- * What a call that ran out of time tells the model, or undefined to let the
- * outcome through unchanged. The one place this mapping lives.
- *
- * Without it a first call that started a subset download (~185 MB for
- * articles) and outlived the 120 s deadline surfaced as the SDK's rendering of
- * the bare abort ("The operation was aborted due to timeout"), and the
- * fan-out tools (search, get_collection_stats) as "Hugging Face could not be
- * reached", though the download was healthy and still running. A client
- * cancellation is not a deadline: it propagates as itself.
- */
-function deadlineOutcome(clientSignal: AbortSignal | undefined, deadlineMs: number, err?: unknown): ToolOutcome | undefined {
-  if (clientSignal?.aborted || !requestDeadlineExpired()) return undefined;
-  const loading = datasetsStillLoading();
-  if (loading.length > 0) {
-    const which = loading.length === 1 ? `${loading[0]} subset` : `${loading.join(", ")} subsets`;
-    return errorResult(
-      {
-        error:
-          `The IWAC ${which} is still being downloaded in the background (a one-time download on first use, ` +
-          "which goes on after this call). Retry in a minute.",
-        still_loading: loading,
-      },
-      "unavailable",
-    );
-  }
-  // The query encoder's one-time download (or another preparation) was still
-  // running: say so, whichever of the call's waits the deadline cut first.
-  const preparing = preparationsStillRunning();
-  if (preparing.length > 0)
-    return errorResult({ error: preparing.join(" "), still_loading: ["query encoder"] }, "unavailable");
-  // A returned tool error, or one with its own message, already says what happened.
-  if (err === undefined || !isAbortLike(err)) return undefined;
-  return errorResult(
-    {
-      error:
-        `The query exceeded the ${Math.round(deadlineMs / 1000)} s time limit; narrow the selection ` +
-        "(a shorter date range, a country or subset, a more specific keyword) and retry.",
-    },
-    "invalid_argument",
-  );
-}
-
-/** A query that outgrew DuckDB's memory limit. DuckDB's own text advises
- * settings ("SET threads=X") that no caller can change, so it goes to the log. */
-function memoryOutcome(err: unknown): ToolOutcome | undefined {
-  if (!(err instanceof Error) || !err.message.startsWith("Out of Memory Error")) return undefined;
-  console.error(`[iwac] warning: ${err.message.split("\n", 1)[0]}`);
-  return errorResult(
-    { error: "The query needs more memory than this server allows; narrow it (fewer words, a country, a shorter date range) and retry." },
-    "invalid_argument",
-  );
-}
+const failed = ({ body, code }: RequestFailure): ToolOutcome => errorResult(body, code);
 
 /** At most one progress notification per this many milliseconds. */
 export const PROGRESS_INTERVAL_MS = 1_000;
@@ -203,11 +133,14 @@ export function wrapToolCallback(
         try {
           result = await callback(input, extra);
         } catch (err) {
-          const mapped = deadlineOutcome(extra.mcpReq.signal, deadlineMs, err) ?? memoryOutcome(err);
-          if (mapped) return mapped;
+          const failure = deadlineFailure(extra.mcpReq.signal, deadlineMs, err) ?? memoryFailure(err);
+          if (failure) return failed(failure);
           throw err;
         }
-        if (result.isError) return deadlineOutcome(extra.mcpReq.signal, deadlineMs) ?? result;
+        if (result.isError) {
+          const failure = deadlineFailure(extra.mcpReq.signal, deadlineMs);
+          return failure ? failed(failure) : result;
+        }
         const provenance = requestProvenance(name, input);
         return {
           ...result,

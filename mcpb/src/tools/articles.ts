@@ -38,7 +38,7 @@ import {
  */
 const withAbstract = (wanted: boolean | undefined, limit: number | undefined, defaultLimit: number, max: number) =>
   wanted
-    ? { view: "triage" as const, limit: resolveLimit(limit, 10, 25, `\`with_description\` adds a ~500-char abstract per row; drop it for up to ${max}.`) }
+    ? { view: "triage" as const, limit: resolveLimit(limit, 10, 25, { reason: `\`with_description\` adds a ~500-char abstract per row; drop it for up to ${max}.` }) }
     : { view: "summary" as const, limit: resolveLimit(limit, defaultLimit, max) };
 
 export function registerArticleTools(server: Server): void {

@@ -70,6 +70,12 @@ const LANGUAGE_CODES: Record<string, string> = {
   Français: "fr", Anglais: "en", Arabe: "ar", Allemand: "de", Espagnol: "es", Italien: "it", Slovène: "sl",
   Haoussa: "ha", Mooré: "mos", Dioula: "dyu", Ewé: "ee", Kabyè: "kbp", Dendi: "ddn",
 };
+/** The same languages by the names babel knows, for BibTeX's `langid`: it tells
+ * biblatex how to hyphenate a title. (`language` would print the name in every
+ * entry of the bibliography.) */
+const BABEL_NAMES: Record<string, string> = {
+  fr: "french", en: "english", ar: "arabic", de: "german", es: "spanish", it: "italian", sl: "slovene",
+};
 /** CSL holds one language, so an item in several has none rather than a guess. */
 function languageCode(row: Row): string | undefined {
   const [only, ...others] = values(row, "language");
@@ -200,6 +206,8 @@ export function bibliography(items: Row[]): string {
         const text = (key === "URL" || key === "DOI" ? bibVerbatim : bibEscape)(String(item[key]));
         fields.push([target, key === "page" ? text.replace("-", "--") : text]);
       }
+    const langid = BABEL_NAMES[String(item.language)];
+    if (langid) fields.push(["langid", langid]);
     // The default wording of these two entry types ("Master's thesis",
     // "Technical Report") would misname the work, so it is given here.
     if (item.genre === "Mémoire de licence" || item.genre === "Working paper") fields.push(["type", bibEscape(String(item.genre))]);

@@ -122,6 +122,69 @@ test("the note on summed counts gives them, and only where they exceed the items
   });
 });
 
+test("items without a country, newspaper or topic are one group, and add up", async () => {
+  await withEditedFixtures({
+    // The same gap stored three ways, in one year. Two topic models left a gap too.
+    articles: (conn) => conn.run(`INSERT INTO edited ("o:id", title, newspaper, country, pub_date) VALUES
+      ('921', 'sans titre de presse', NULL, NULL, '1999-01-01'), ('922', 'hadj', '', '', '1999-02-01'),
+      ('923', 'hadj', '  ', '  ', '1999-03-01'), ('924', 'hadj', ' La Nation ', 'Benin', '1999-04-01')`),
+    references: async (conn) => {
+      await conn.run(`INSERT INTO edited ("o:id", title, lda_topic_id, lda_model_name) VALUES
+        ('931', 'a', NULL, 'lda-sha256:fr'), ('932', 'b', NULL, 'lda-sha256:en'), ('933', 'c', NULL, NULL)`);
+    },
+  }, async (client) => {
+    const trend = await call(client, "get_temporal_distribution", {
+      group_by: "newspaper", normalize_by: "scope", keyword: "hadj", date_from: "1999", date_to: "1999",
+    });
+    assert.deepEqual(trend.distribution_by_group, { "(none)": { 1999: 2 }, "La Nation": { 1999: 1 } });
+    // Three items stand behind the two hits, not whichever gap was counted last.
+    assert.deepEqual(trend.denominators, { "(none)": { 1999: 3 }, "La Nation": { 1999: 1 } });
+    assert.deepEqual(trend.share_percent, { "(none)": { 1999: 66.7 }, "La Nation": { 1999: 100 } });
+
+    const lexical = await call(client, "get_lexical_metrics", { group_by: "newspaper" });
+    assert.equal(lexical.groups.reduce((sum, g) => sum + g.items, 0), lexical.total_matches - 3);
+    assert.match(lexical.note, /Without a newspaper, and so in no group: 3 of the 10 matching items/);
+
+    const cells = async (args) => (await call(client, "explore_corpus", { mode: "compare", limit: 50, ...args })).rows;
+    const countries = await cells({ selection: { date_from: "1999", date_to: "1999" }, comparison: { country: "Benin" } });
+    const missing = (rows) => rows.filter((r) => r.selection === "A" && r.value === "(missing)").map((r) => [r.field, r.count]);
+    assert.deepEqual(missing(countries).sort(), [["country", 3], ["lda_topic_id", 4], ["newspaper", 3]]);
+    const topics = await cells({ subset: "references", selection: {}, comparison: { country: "Benin" } });
+    const untyped = topics.filter((r) => r.field === "lda_topic_id" && r.selection === "A" && r.value === "(missing)");
+    assert.equal(untyped.length, 1, JSON.stringify(untyped));
+    assert.equal(untyped[0].topic_model, undefined, "a missing topic belongs to no model");
+    for (const field of ["country", "newspaper", "lda_topic_id"]) {
+      const shares = countries.filter((r) => r.selection === "A" && r.field === field).map((r) => r.share);
+      assert.ok(Math.abs(shares.reduce((a, b) => a + b, 0) - 1) < 1e-9, `${field}: ${shares}`);
+    }
+  });
+});
+
+test("topic bands say which items they leave out", async () => {
+  await withEditedFixtures({
+    articles: (conn) => conn.run(`UPDATE edited SET pub_date = CASE "o:id" WHEN '101' THEN '' ELSE 'sans date' END WHERE "o:id" IN ('101', '102')`),
+  }, async (client) => {
+    const topics = await call(client, "get_topic_distribution", { over_time: true, top_n: 1 });
+    const banded = Object.values(topics.trend_by_topic).reduce((sum, band) => sum + band.total, 0);
+    assert.deepEqual([topics.classified, banded], [6, 4]);
+    assert.match(topics.note, /Without a usable date, and so in no band: 2 of the 6 classified items/);
+    assert.doesNotMatch(topics.note, /still total/);
+    assert.match((await call(client, "get_lexical_metrics", {})).note, /Without a usable date, and so in no group: 2 of the 6 matching items/);
+    for (const min_prob of [-0.1, 1.5])
+      assert.ok((await client.callTool({ name: "get_topic_distribution", arguments: { min_prob } })).isError, `min_prob ${min_prob}`);
+  });
+  await withFixtureScope(async (scope) => {
+    const { client } = await scope.connect({ name: "bands", stderr: "ignore" });
+    assert.doesNotMatch((await call(client, "get_topic_distribution", { over_time: true })).note, /in no band/);
+  });
+  // A revision without the probabilities is a missing column, not a failed query.
+  await withEditedFixtures({ articles: (conn) => conn.run("ALTER TABLE edited DROP COLUMN lda_topic_prob") }, async (client) => {
+    const error = await refused(client, "get_topic_distribution", {});
+    assert.equal(error.code, "unavailable");
+    assert.match(error.error, /carries no LDA topic columns/);
+  });
+});
+
 test("a probability cutoff keeps the assignments at the cutoff", async () => {
   await withFixtureScope(async (scope) => {
     const { client } = await scope.connect({ name: "min-prob", stderr: "ignore" });
@@ -176,6 +239,12 @@ test("a cap, an empty selection and withheld text are said, not left to be infer
       ["get_topic_distribution", { over_time: true, top_n: 500 }],
       ["get_lexical_metrics", { group_by: "newspaper", top_n: 500 }],
     ]) assert.match((await call(client, tool, args)).note, /Requested top_n 500 exceeds the maximum \d+/, tool);
+    // One value has nothing to occur with, so two is the least.
+    const pair = await call(client, "get_cooccurrence", { top_n: 1 });
+    assert.equal(pair.values.length, 2);
+    assert.match(pair.note, /Requested top_n 1 is below the minimum 2; applied 2\./);
+    const one = await call(client, "get_lexical_metrics", { group_by: "country", top_n: 1 });
+    assert.match(one.note, /Countries listed: the top 1 by matching items/);
     assert.match((await call(client, "get_similar_items", { id: "articles:101", limit: 200 })).note, /^Requested limit 200 exceeds the maximum 50/);
 
     for (const [tool, args] of [
@@ -224,6 +293,24 @@ test("a map coloured by subject gives each item one tag, not its whole tag list"
   });
 });
 
+test("a map says whose polarity colours it and how many points have no colour", async () => {
+  await withEditedFixtures({
+    articles: (conn) => conn.run(`UPDATE edited SET lda_topic_label = '' WHERE "o:id" IN ('101', '104')`),
+  }, async (client) => {
+    const total = (groups) => Object.values(groups).reduce((a, b) => a + b, 0);
+    const polarity = await call(client, "get_semantic_map", { color_by: "polarity" });
+    assert.equal(polarity.polarity_model, "claude-haiku-5-5");
+    assert.match(polarity.note, /claude-haiku-5-5's reading alone/);
+    assert.equal(polarity.ungrouped, undefined, "every fixture article has a polarity");
+    const topics = await call(client, "get_semantic_map", { color_by: "lda_topic_label" });
+    assert.equal(topics.polarity_model, undefined);
+    assert.deepEqual([topics.projected, total(topics.groups), topics.ungrouped], [6, 4, 2]);
+    assert.match(topics.note, /Without a lda_topic_label value, and so in no group and grey in the chart: 2 of the 6 plotted items/);
+    // Without a field to colour by, no point is missing one.
+    assert.equal((await call(client, "get_semantic_map", {})).ungrouped, undefined);
+  });
+});
+
 test("min_score applies to every neighbour, at the score reported", async () => {
   const check = async (client, source) => {
     const { neighbours, neighbours_source } = await call(client, "get_similar_items", { id: "articles:101" });
@@ -258,6 +345,39 @@ test("weighted kappa leaves out Non applicable, which has no place on the scale"
     // Observed: one pair one step apart. Expected, from the marginals
     // (Positif 1, Neutre 2, Négatif 1) x (2, 1, 1): 1*1 + 4*1 + 2*2 + 2*1 + 4*2 + 1*1 = 20.
     assert.equal(m.weighted_kappa, 1 - (4 * 1) / 20);
+  });
+});
+
+// An article without a consensus either split the panel or had fewer than two
+// votes. Counted together, 4,417 recent articles were charted as disagreement,
+// over three times the real splits. The dispute column tells them apart, however
+// the absent value itself is stored.
+test("a consensus tells a split panel from an article too few models read", async () => {
+  await withEditedFixtures({
+    // Beside the stored splits (103 on polarity, 104 on centrality), two
+    // articles without a second vote.
+    articles: async (conn) => {
+      await conn.run(`UPDATE edited SET consensus_g2_polarite = NULL, consensus_g2_centralite = NULL,
+        consensus_g2_subjectivite_score = NULL, sentiment_g2_disagreement = NULL WHERE "o:id" IN ('101', '106')`);
+      await conn.run(`UPDATE edited SET consensus_g2_polarite = NULLIF(consensus_g2_polarite, '')`);
+    },
+  }, async (client) => {
+    const alone = await call(client, "get_sentiment_distribution", { model: "consensus" });
+    assert.deepEqual(alone.coverage, {
+      matched_articles: 6,
+      polarity: 3, polarity_no_majority: 1, polarity_under_two_votes: 2,
+      centrality: 3, centrality_no_majority: 1, centrality_under_two_votes: 2,
+      subjectivity: 4,
+    });
+    assert.equal(alone.disputed.polarite, alone.coverage.polarity_no_majority);
+    assert.match(alone.note, /under two votes/);
+    // The panel's summary carries the same block.
+    const all = await call(client, "get_sentiment_distribution", { model: "all" });
+    assert.deepEqual(all.consensus.coverage, alone.coverage);
+    // The consensus has a note of its own, which used to replace this one.
+    const selected = await call(client, "get_sentiment_distribution", { model: "consensus", subject: "Ramadann" });
+    assert.equal(selected.total_articles, 0);
+    assert.match(selected.note, /Close stored subject values: Ramadan.*NO MAJORITY/s);
   });
 });
 
@@ -311,11 +431,55 @@ test("grouped answers stay under the response ceiling on a wide corpus", async (
       assert.equal(p.share_percent, undefined);
       assert.equal(p.note.includes("without percentages"), Boolean(normalize_by));
       assert.doesNotMatch(result._meta["islam.zmo.de/viewData"].note, /To fit one answer/);
-      const chart = result._meta["islam.zmo.de/viewData"].distribution_by_group;
-      assert.equal(Object.keys(chart).length, 55);
-      assert.equal(sum(chart), p.dated_count);
+      const chart = result._meta["islam.zmo.de/viewData"];
+      assert.equal(Object.keys(chart.distribution_by_group).length, 55);
+      assert.equal(sum(chart.distribution_by_group), p.dated_count);
+      // The chart's file export holds what the chart was sent: every share, not the folded ones.
+      if (normalize_by) assert.deepEqual(Object.keys(chart.share_percent).sort(), Object.keys(chart.denominators).sort());
     }
     const map = await client.callTool({ name: "get_semantic_map", arguments: { color_by: "subject", limit: 2000 } });
     assert.ok(tokens(map) < 5_000, `${tokens(map)} tokens`);
+  });
+});
+
+// The stress fixtures repeat a few plain sentences, which cost far fewer tokens
+// than OCR. On the real press all 21 default pages tried were over 40,000
+// characters and four were over the response ceiling.
+test("concordance pages fit one answer and still list every match", async () => {
+  const { encode } = await import("gpt-tokenizer/encoding/o200k_base");
+  // 45 long articles, each word different, every context at its full width.
+  const noise = "string_agg(substr(md5(i || '-' || w), 1, 3 + w % 7), ' ' ORDER BY w)";
+  await withEditedFixtures({
+    articles: (conn) => conn.run(`INSERT INTO edited ("o:id", title, newspaper, country, pub_date, "descriptionAI", OCR)
+      SELECT CAST(10000 + i AS VARCHAR), 'article ' || i, 'Quotidien', 'Benin', '1999-01-01', ${noise},
+             ${noise} || ' zakat ' || ${noise} || ' zakat ' || ${noise} || ' zakat ' || ${noise}
+      FROM range(45) t(i), range(80) s(w) GROUP BY i`),
+  }, async (client) => {
+    const seen = [];
+    let offset = 0;
+    let cut = 0;
+    for (let more = true; more; ) {
+      const result = await client.callTool({
+        name: "explore_corpus", arguments: { mode: "concordance", selection: { keyword: "zakat" }, offset },
+      });
+      assert.ok(!result.isError, JSON.stringify(result.content));
+      const text = result.content.map((c) => c.text ?? "").join("");
+      assert.ok(text.length < 50_000, `${text.length} characters: Claude Code moves an answer over 50,000 to a file`);
+      assert.ok(encode(text).length < 20_000, `${encode(text).length} tokens`);
+      const page = payload(result);
+      assert.equal(page.listed_matches, 45);
+      assert.ok(page.rows.every((r) => r.contexts.length === 3 && r.match_count === 3));
+      seen.push(...page.rows.map((r) => r.id));
+      // Whoever pages by `limit`, as the chart does, must skip nothing.
+      if (page.has_more) assert.equal(page.limit, page.rows.length);
+      if (page.limit < 20) {
+        cut++;
+        assert.match(page.note, new RegExp(`stops at ${page.rows.length} items.*from offset ${offset + page.rows.length}\\.`));
+      }
+      offset += page.limit;
+      more = page.has_more;
+    }
+    assert.ok(cut > 0, "the test articles must be long enough to cut a page");
+    assert.deepEqual(seen.sort(), Array.from({ length: 45 }, (_, i) => `articles:${10000 + i}`));
   });
 });

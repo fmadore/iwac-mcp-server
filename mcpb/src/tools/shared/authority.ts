@@ -198,9 +198,12 @@ const NAME_TITLES = new Set(
     "m mr mme mlle president presidente ministre general colonel capitaine").split(" "),
 );
 
+/** `name` without quotation marks, which are no part of it. */
+export const unquoted = (name: string): string => name.replace(/["“”„«»]/g, " ").trim();
+
 /** `name` without such titles, or undefined when it holds none, or nothing else. */
 export function withoutTitles(name: string): string | undefined {
-  const words = name.replace(/["“”„«»]/g, " ").trim().split(/\s+/);
+  const words = unquoted(name).split(/\s+/);
   const kept = words.filter((word, i) => {
     const key = foldKey(word).replace(/\.$/, "");
     const next = foldKey(words[i + 1] ?? "");

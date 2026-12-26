@@ -768,6 +768,10 @@ await call("get_sentiment_distribution", { model: "consensus" }, {
     // 10,463 since Haiku made the panel six: a 3-3 split forms no strict
     // majority. A few dozen means the legacy cleared columns are being read.
     if (!(cov.polarity > 10_000)) return `consensus polarity coverage looks wrong: ${JSON.stringify(cov)}`;
+    // An article without a majority is a split or had too few votes: disputes
+    // on articles that do have one would push the second count below zero.
+    if (!(cov.polarity_under_two_votes >= 0) || !(cov.centrality_under_two_votes >= 0))
+      return `disputes exceed the articles without a consensus: ${JSON.stringify(cov)}`;
     // The median resolves where a majority cannot form, so it MUST reach more
     // articles than either label field. If this ever inverts, the median has
     // been reduced to a vote somewhere upstream.

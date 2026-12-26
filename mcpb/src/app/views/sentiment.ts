@@ -59,27 +59,60 @@ function fmtDisputed(disputed: Record<string, number | string>): string {
     .join(" · ");
 }
 
+const articles = (n: number): string => `${fmtInt(n)} matching article${n === 1 ? "" : "s"}`;
+
+/**
+ * Why the consensus polarity ring leaves articles out. Two reasons, and only
+ * the first is a finding: most of the second are recent articles one model has
+ * read, which a reader must not take for a panel that disagreed.
+ */
+function withoutMajority(coverage: Record<string, number> | undefined): (string | null)[] {
+  const split = coverage?.polarity_no_majority ?? 0;
+  const few = coverage?.polarity_under_two_votes ?? 0;
+  return [
+    split
+      ? `${articles(split)} reached NO majority on polarity and are not in its ring. That is a split panel, not a ` +
+        "missing judgement."
+      : null,
+    few
+      ? `${articles(few)} had fewer than two votes, so no majority was possible and the ring leaves them out too. ` +
+        "That is one reading at most, not a split panel."
+      : null,
+  ];
+}
+
 /** Panels for ONE model: what the tool has always returned. */
 function singleModel(p: SentimentPayload, block: ModelBlock, model: string): ViewResult {
-  const polarity = ring(block.polarity_distribution, POLARITY_ORDER, "scored");
-  const centrality = ring(block.centrality_distribution, CENTRALITY_ORDER, "scored");
+  // The consensus is not a model, so the prose below must not treat it as one:
+  // nothing "scored" these articles, and telling the reader to go compare the
+  // models is advice they have already taken.
+  const isConsensus = model === "consensus";
+  const counted = isConsensus ? "decided" : "scored";
+  const polarity = ring(block.polarity_distribution, POLARITY_ORDER, counted);
+  const centrality = ring(block.centrality_distribution, CENTRALITY_ORDER, counted);
   const subj = block.subjectivity;
-  const subjectivity = subj?.distribution ? ring(subj.distribution, SUBJECTIVITY_ORDER, "scored") : "";
+  const subjectivity = subj?.distribution ? ring(subj.distribution, SUBJECTIVITY_ORDER, counted) : "";
 
   if (!polarity && !centrality && !subjectivity) {
+    // Three different nothings. An empty distribution is a column that holds
+    // no label for these articles; only an absent one is an old revision.
+    const hasColumns = block.polarity_distribution || block.centrality_distribution || subj;
     return {
       title: "AI sentiment",
       chips: p.filters,
-      body: empty("This dataset revision carries no AI sentiment columns."),
+      body: empty(
+        !hasColumns
+          ? "This dataset revision carries no AI sentiment columns."
+          : isConsensus
+            ? "The panel reached no majority on any matching article."
+            : `${model} scored none of the matching articles.`,
+      ),
+      notes: isConsensus ? withoutMajority(block.coverage) : [],
     };
   }
 
   const scored = sum(block.polarity_distribution) || sum(block.centrality_distribution);
   const matched = p.total_articles ?? scored;
-  // The consensus is not a model, so the prose below must not treat it as one:
-  // nothing "scored" these articles, and telling the reader to go compare the
-  // models is advice they have already taken.
-  const isConsensus = model === "consensus";
   const median = block.subjectivity_median_rank;
 
   return {
@@ -94,19 +127,17 @@ function singleModel(p: SentimentPayload, block: ModelBlock, model: string): Vie
       { title: "Subjectivity", body: subjectivity },
     ], "small"),
     notes: [
-      isConsensus && scored < matched
-        ? `${fmtInt(matched - scored)} matching articles reached NO majority on polarity and are not in the ` +
-          "rings. That is a split panel, not a missing judgement."
-        : scored < matched
-          ? `${fmtInt(matched - scored)} matching articles carry no ${model} score and are not in the rings.`
-          : null,
+      ...(isConsensus ? withoutMajority(block.coverage) : []),
+      !isConsensus && scored < matched
+        ? `${fmtInt(matched - scored)} matching articles carry no ${model} score and are not in the rings.`
+        : null,
       isConsensus && median?.median !== undefined
         ? `Subjectivity is the MEDIAN of the votes cast (mean ${median.mean}, median ${median.median} on a ` +
-          `1-5 scale), so it resolves for ${fmtInt(median.scored ?? 0)} articles where a majority label could ` +
-          "not form. It is not a label and must not be read as one."
+          `1-5 scale), known for ${articles(median.scored ?? 0)}: a median resolves even where no majority label ` +
+          "could form. It is not a label and must not be read as one."
         : null,
       isConsensus && block.disputed ? `Split panel by field — ${fmtDisputed(block.disputed)}.` : null,
-      isConsensus ? (block.note ?? null) : null,
+      p.note,
       // The caveat travels with the chart, not just the JSON: a donut is the
       // easiest thing here to screenshot and quote out of context, and this is
       // the field least able to survive that.
@@ -118,10 +149,18 @@ function singleModel(p: SentimentPayload, block: ModelBlock, model: string): Vie
         : null,
       isConsensus
         ? null
-        : `${model} scored articles whether or not their full text ships, so these shares are not affected by ` +
-          "the OCR coverage limit — the reconciliation above is the only coverage gap.",
-      "Several models scored this corpus independently. Ask for all of them to see how far they agree before " +
-        "quoting any single one.",
+        : `${model} scored articles whether or not their full text ships, ` +
+          // The labels do not depend on public text; which articles a keyword
+          // finds does, and with it every share drawn above.
+          (p.filters?.keyword
+            ? "but a keyword reads full text only where it is public, so which articles are counted here does " +
+              "depend on the OCR coverage limit."
+            : "so these shares are not affected by the OCR coverage limit" +
+              (scored < matched ? " — the reconciliation above is the only coverage gap." : ".")),
+      isConsensus
+        ? null
+        : "Several models scored this corpus independently. Ask for all of them to see how far they agree before " +
+          "quoting any single one.",
     ],
     actions: [
       {
@@ -267,6 +306,7 @@ function allModels(p: SentimentPayload): ViewResult {
         { title: `${sentence(field)}: ${cm?.rows} (rows) vs ${cm?.cols} (cols)`, body: confusion },
       ]),
     notes: [
+      p.note,
       ...pairNotes,
       agreement && agreement.unanimous_percent !== undefined
         ? `All ${models.length} models agree on polarity for ${agreement.unanimous_percent}% of scored articles. ` +
@@ -284,7 +324,8 @@ function allModels(p: SentimentPayload): ViewResult {
           `agreement base holds ${fmtInt(scoredAll)}. No model produced it.`
         : null,
       consensusRing && consensus?.disputed
-        ? `The panel split, reaching no majority, on ${fmtDisputed(consensus.disputed)}.`
+        ? `The panel split on ${fmtDisputed(consensus.disputed)}. A split leaves polarity and centrality without ` +
+          "a majority; the subjectivity median still resolves."
         : null,
       shortModels.length || wideModels.length
         ? "The panel does not cover one common set" +
@@ -360,6 +401,9 @@ function allModels(p: SentimentPayload): ViewResult {
 }
 
 export function sentimentView(p: SentimentPayload): ViewResult {
+  if (p.total_articles === 0) {
+    return { title: "AI sentiment", chips: p.filters, body: empty("No article matches this selection.") };
+  }
   if (p.by_model && Object.keys(p.by_model).length > 1) return allModels(p);
   // The model id comes from the payload rather than a default here: the view
   // must never name a model that did not produce the numbers it is drawing.

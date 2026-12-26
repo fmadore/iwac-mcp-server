@@ -79,8 +79,9 @@ export async function selectionExportHostChecks({ fail, dom, rootEl, elements, o
 
   {
     await renderPayload({view:"records", mode:"concordance", subset:"articles", filters:{keyword:"imam"}, total_matches:1,
-      rows:[{id:"articles:1", title:"Source", excerpts:["An imam spoke."], matched_terms:["imam"], match_count:1,
+      rows:[{id:"articles:1", title:"Source", matched_terms:["imam"], match_count:1,
         contexts:[{term:"imam",match:"imam",left:"An ",right:" spoke.",start:3,end:7,offset_unit:"utf16"}]}]});
+    if (!rootEl.innerHTML.includes("An imam spoke.")) fail("concordance page shows no quotation");
     const csvCall = await press("act-csv", "ui/download-file");
     if (csvCall) {
       const csv = csvCall.params.contents[0]?.resource?.text ?? "";

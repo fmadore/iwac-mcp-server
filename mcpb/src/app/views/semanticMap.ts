@@ -14,7 +14,7 @@ import type { SemanticMapPayload } from "../../viewContract.js";
 // outright when it is too low to trust.
 import { csv, empty, type ViewResult } from "../shell.js";
 import { legend, scatter } from "../svg.js";
-import { fmtInt, fmtPct } from "../theme.js";
+import { fmtInt, fmtPct, palette } from "../theme.js";
 import { fieldTitle } from "./field.js";
 
 /**
@@ -37,7 +37,7 @@ export function semanticMapView(p: SemanticMapPayload): ViewResult {
     return {
       title: "Semantic scatter",
       chips: p.filters,
-      body: empty(p.note ?? "No item in this selection carries an embedding."),
+      body: empty("No item in this selection carries an embedding."),
     };
   }
 
@@ -49,6 +49,12 @@ export function semanticMapView(p: SemanticMapPayload): ViewResult {
     .slice(0, MAX_GROUPS)
     .map(([g]) => g);
   const grouped = new Set(groups);
+
+  // Grey is everything without a colour of its own, so the key has to say so:
+  // the smaller groups, and points with no value at all.
+  const tail = counts.size > groups.length;
+  const blank = points.some((x) => !x.group);
+  const grey = groups.length && (tail || blank) ? [tail && "smaller groups", blank && "no value"].filter(Boolean).join(", ") : "";
 
   const explained = p.explained_variance ?? [0, 0];
   const captured = (explained[0] ?? 0) + (explained[1] ?? 0);
@@ -65,14 +71,17 @@ export function semanticMapView(p: SemanticMapPayload): ViewResult {
       groups,
       clickable: true,
       ariaLabel: "Items projected onto their first two principal components",
-    }) + (groups.length > 1 ? legend(groups) : "");
+    }) + (grey ? legend([...groups, `(${grey})`], [...palette().slice(0, groups.length), "var(--muted)"]) : legend(groups));
 
   return {
     title: `Semantic scatter — ${p.subset ?? "articles"}`,
     subtitle:
       `${fmtInt(p.projected ?? points.length)} of ${fmtInt(p.total_matches ?? 0)} items projected · ` +
       `these two axes carry ${fmtPct(captured)} of the variance`,
-    chips: { ...p.filters, coloured_by: p.color_by && fieldTitle(p.color_by) },
+    chips: {
+      ...p.filters,
+      coloured_by: p.color_by && fieldTitle(p.color_by) + (p.polarity_model ? ` (${p.polarity_model})` : ""),
+    },
     body,
     notes: [
       `PC1 carries ${fmtPct(explained[0] ?? 0)} and PC2 ${fmtPct(explained[1] ?? 0)} of the variance.` +

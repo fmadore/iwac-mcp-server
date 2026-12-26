@@ -6,6 +6,43 @@ full notes, which are also its GitHub Release body, live in
 Git history and on the [releases page](https://github.com/fmadore/iwac-mcp-server/releases).
 [docs/decisions.md](docs/decisions.md) records the decisions in force.
 
+## Unreleased
+
+**Panel consensus.** The answer and its chart tell a split panel from an article
+too few models have read. Of the 6,252 articles without a consensus on polarity,
+the panel is split on 1,835, and 4,417 have fewer than two votes; the chart
+called all of them split. `coverage` gives both counts, for polarity and for
+centrality.
+
+**Charts.** Every chart shows the tool's note: the tag that was matched, what was
+left out, the close stored values when nothing matched. A map coloured by polarity
+names its model (`polarity_model`) and counts its grey points (`ungrouped`). A
+lunar chart of shares says what they are shares of, and a comparison adds up the
+cells that share a name.
+
+**Uneven full text.** The warning now also comes with a keyword counted by place,
+in the lexical metrics, in topics over time and in `compare`.
+
+**What is left out.** Undated items missing from topic bands and lexical groups
+are counted in the note. Items without a country, newspaper or topic form one
+group instead of two.
+
+**Concordance.** A page stops before it outgrows one answer: the longest measured
+fell from 22,000 tokens to 13,000. `limit` gives the number of items on the page,
+and a note says where to read on. Rows no longer carry `excerpts`, which repeated
+`contexts`; the chart and the CSV still show the quotations.
+
+**Refusals.** An alias made of accents alone matched the whole collection and is
+now refused, as is a `min_prob` above 1. An exact filter that names an unknown or
+retired model says so and lists the valid ones. Reading a resource gives the same
+error messages as calling a tool.
+
+**Exports.** BibTeX entries in one of seven languages carry `langid`, by which
+biblatex hyphenates a title in its own language.
+
+**Dependencies.** `hono` 4.13.28 closes an advisory in an adapter that this server
+does not use. SECURITY.md lists the two that remain, both in development tools.
+
 ## 7.0.0 (2026-12-24)
 
 **Counts that change.** A keyword now reads the same fields in every tool: title,

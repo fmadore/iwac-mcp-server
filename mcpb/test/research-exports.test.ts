@@ -54,8 +54,11 @@ test("a citation says where the work appeared, by what the dataset's fields mean
   assert.equal(article.publisher, undefined, "a journal is not its article's publisher");
   assert.deepEqual([article.issue, article.page, article.language], ["206-207", "111-130", "fr"]);
   const bib = bibliography([article]);
-  for (const field of ["journal = {Islam et sociétés au sud du Sahara}", "number = {206-207}", "pages = {111--130}"])
+  for (const field of ["journal = {Islam et sociétés au sud du Sahara}", "number = {206-207}", "pages = {111--130}", "langid = {french}"])
     assert.ok(bib.includes(field), `${field} in ${bib}`);
+  // biblatex prints a `language` field in every entry.
+  assert.doesNotMatch(bib, /^ {2}language/m);
+  assert.doesNotMatch(bibliography([cite({ language: "Anglais|Français" }), cite({ language: "Ewé" })]), /langid/);
   assert.equal(cite({ type: "Article de revue", issue: "2|7" }).issue, "2, 7", "not every pair is one double issue");
   assert.equal(cite({ type: "Article de revue", page_start: "9", page_end: "9" }).page, "9", "one page is not a range");
 
@@ -171,7 +174,6 @@ test("concordance bounded storage handles blank input and counts long repeated O
   const data = concordanceContexts("hadj ".repeat(100_000), ["hadj"], "OCR");
   assert.equal(data.match_count, 100_000);
   assert.equal(data.contexts.length, 3);
-  assert.equal(data.excerpts.length, 3);
 });
 
 test("temporal comparison uses a common corpus denominator within the union of the requested date scopes", async () => {

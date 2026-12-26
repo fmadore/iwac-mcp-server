@@ -108,11 +108,14 @@ export function lunarView(p: LunarPayload): ViewResult {
   const plotted = values.reduce((a, b) => a + b, 0);
   const baseline = plotted / 12;
 
+  // Two denominators, and a share of readable items is not a share of the holdings.
+  const base = p.normalize_by === "searchable" ? "items with full text" : "collection items";
+
   const compact = Object.keys(groups).length > 1;
   const body = plotted || hasScope
     ? panels(
         Object.entries(groups).map(([group, counts]) => ({
-          title: group === "all" ? (p.normalize_by ? "Share of collection items (%)" : "All selected items") : group,
+          title: group === "all" ? (p.normalize_by ? `Share of ${base} (%)` : "All selected items") : group,
           body: bar({
             categories: months.map((m) => m.name),
             axisLabels: months.map((m) => AXIS_SHORT[m.name] ?? m.name),
@@ -155,7 +158,7 @@ export function lunarView(p: LunarPayload): ViewResult {
     body,
     notes: [
       p.normalize_by
-        ? "Shares are of all collection items in scope for each group and lunar month. Missing denominators are unavailable, not zero."
+        ? `Shares are of all ${base} in scope for each group and lunar month. Missing denominators are unavailable, not zero.`
         : lead,
       imprecise,
       p.note,

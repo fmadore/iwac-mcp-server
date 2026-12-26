@@ -73,19 +73,27 @@ Worth knowing when assessing impact:
   OpenAI-compatible endpoint they configure; its credential stays server-side.
   `IWAC_SEMANTIC_SEARCH_ENABLED=false` removes the tools entirely.
 
-## Dependency exception reviewed 2026-11-25
+## Dependency exceptions reviewed 2026-12-26
 
-`@anthropic-ai/mcpb@2.1.2`, the development-only packaging and signing
-toolchain, nests its own `zod@3` (it requires `^3.25.67`), which is affected by
-[GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)
-(memory exhaustion while validating oversized constrained collections). 2.1.2 is
-the latest mcpb release, so no fix is available through it. The nested copy never
-ships: the server bundle inlines the top-level `zod@4.6.7`, which is not
-affected, and the runtime container installs neither. CI therefore audits the
-runtime tree only (`npm audit --omit=dev`), which is clean. Packaging must use
-repository-controlled inputs. Recheck on each mcpb update and remove this
-exception when it moves to a fixed zod. Do not force an unrelated major upgrade
-or suppress all audit findings to hide this one.
+The runtime tree audits clean, and it is what CI checks (`npm audit --omit=dev`).
+Two development-only packages have open advisories and no fixed release. Neither
+ships: the server bundle inlines the top-level `zod@4.6.7`, which is not affected,
+and the runtime container installs no development dependency.
+
+- `@anthropic-ai/mcpb@2.1.2`, the packaging and signing toolchain, nests its own
+  `zod@3` (it requires `^3.25.67`), affected by
+  [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)
+  (memory exhaustion while validating oversized constrained collections).
+  Packaging must use repository-controlled inputs.
+- `linkedom@0.18.15`, the DOM the headless chart tests run in, parses with
+  `htmlparser2@10`, which nests `domutils@3.2.2`, affected by six advisories such
+  as [GHSA-42h4-gpjh-8xhf](https://github.com/advisories/GHSA-42h4-gpjh-8xhf)
+  (excessive CPU or stack use on deeply nested documents). The tests parse only
+  the chart page this repository builds.
+
+Both are the latest releases of these packages. Recheck on each update and remove
+an exception when its package moves to a fixed dependency. Do not force an
+unrelated major upgrade or suppress all audit findings to hide these.
 
 The earlier `node-forge` exception (GHSA-86w9-cpqp-85rv, reviewed 2026-10-02) is
 lifted: the lockfile now resolves `node-forge@1.4.4`, which no advisory affects.

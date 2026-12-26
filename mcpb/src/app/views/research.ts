@@ -1,5 +1,14 @@
 import { narrowSelection, selectionFrom } from "../../selection.js";
-import type { AttentionPayload, ComparisonPayload, CoveragePayload, ReaderPayload, RecordsPayload, ResearchPayload } from "../../viewContract.js";
+import {
+  CONTEXT_CHARS,
+  type AttentionPayload,
+  type ComparisonPayload,
+  type ConcordanceContext,
+  type CoveragePayload,
+  type ReaderPayload,
+  type RecordsPayload,
+  type ResearchPayload,
+} from "../../viewContract.js";
 import { csv, describeFilters, empty, panels, type ViewContext, type ViewResult } from "../shell.js";
 import { columns, heatmapMatrix, legend, pairedBars } from "../svg.js";
 import { chartWidth, clip, esc, fmtInt, fmtNum, fmtShare, palette } from "../theme.js";
@@ -35,8 +44,16 @@ const detailTable = (p: ResearchPayload, headers: string[]) =>
 const FRENCH_SUBSETS = new Set(["articles", "publications", "documents"]);
 const corpusLang = (subset: string | undefined): string => (subset && FRENCH_SUBSETS.has(subset) ? "fr" : "");
 
-export function recordsView(p: RecordsPayload): ViewResult {
-  const rows = data(p),
+/** A context as one quotation, with an ellipsis on each side where the text goes
+ * on: a cut keeps CONTEXT_CHARS, or one fewer rather than split a character. */
+function quotation({ left = "", match, right = "" }: ConcordanceContext): string {
+  const more = (side: string): string => (side.length < CONTEXT_CHARS - 1 ? "" : "...");
+  return more(left) + left + match + right + more(right);
+}
+
+export function recordsView(payload: RecordsPayload): ViewResult {
+  const rows = data(payload).map((r) => (r.contexts ? { ...r, excerpts: r.contexts.map(quotation) } : r)),
+    p = { ...payload, rows },
     aliases = p.view === "aliases";
   const offset = Number(p.offset ?? 0),
     limit = Number(p.limit ?? 20);
@@ -247,6 +264,9 @@ export function comparisonView(p: ComparisonPayload): ViewResult {
   const plots = [...new Set(rows.map((r) => String(r.field)))].map((field) => {
     const part = rows.filter((r) => r.field === field),
       categories = [...new Set(part.map((r) => String(r.value)))];
+    // Two LDA models can give a topic the same number and name: add them up.
+    const percent = (label: string, value: string): number =>
+      100 * part.reduce((sum, r) => (r.selection === label && String(r.value) === value ? sum + Number(r.share) : sum), 0);
     return {
       title: `${fieldTitle(field)} — share of each selection (%)`,
       body:
@@ -254,9 +274,7 @@ export function comparisonView(p: ComparisonPayload): ViewResult {
           categories,
           series: SIDES.map((label) => ({
             label,
-            values: categories.map(
-              (c) => 100 * Number(part.find((r) => r.selection === label && r.value === c)?.share ?? 0),
-            ),
+            values: categories.map((c) => percent(label, c)),
           })),
           format: fmtShare,
           ariaLabel: `Selection shares by ${fieldTitle(field).toLowerCase()} (%)`,

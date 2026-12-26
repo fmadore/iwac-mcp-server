@@ -10,7 +10,9 @@ import { bodyColumn, embeddingColumn } from "./shared/research.js";
 import { colsFor, labelledBy, TITLE_COL } from "./shared/fields.js";
 import { canonicalUrl } from "./shared/urls.js";
 import { keywordFilter, sourceYears } from "./shared/filters.js";
+import { withinPageBudget } from "./shared/pagination.js";
 import { unevenTextNote } from "./shared/textCoverage.js";
+import { withResourceRead } from "./shared/failures.js";
 import { MAX_INPUT_STRING_CHARS, overlongString } from "./shared/limits.js";
 import { annotate, errorResult, familyNames, joinNotes, type Server } from "./_shared.js";
 import { CHARTS_UI_META } from "./appUi.js";
@@ -19,14 +21,9 @@ import { concordanceContexts } from "./research/concordance.js";
 import { comparisonTimeline } from "./research/comparison.js";
 import { EXPORT_MODES, type ExportMode, citationProjection, exportFile, isExportMode, researchExport } from "./researchExports.js";
 import { INVALID_PARAMS, ProtocolError, ResourceTemplate } from "@modelcontextprotocol/server";
-import { withRequest } from "../request.js";
 import { itemAt } from "../checked.js";
 
-const selectionSchema = z.strictObject({
-  ...filterInputs(),
-  hijri_month: z.string().optional(),
-  hijri_year: z.number().int().optional(),
-});
+const selectionSchema = z.strictObject(filterInputs());
 const rowSchema = z.record(z.string(), z.unknown());
 const output = z.object({
   view: z.enum(["records", "coverage", "comparison", "attention", "aliases"]),
@@ -142,7 +139,7 @@ function registerExportResource(server: Server): void {
         throw new ProtocolError(INVALID_PARAMS, `The export selection's ${overlong} exceeds ${MAX_INPUT_STRING_CHARS} characters`);
       const parsed = selectionSchema.safeParse(decoded);
       if (!parsed.success) throw new ProtocolError(INVALID_PARAMS, "The export selection does not match explore_corpus");
-      return withRequest(context.mcpReq.signal, async () => {
+      return withResourceRead(context.mcpReq.signal, async () => {
         const selected = subset as Subset;
         const schema = await ensureView(selected),
           v = viewName(selected);
@@ -252,19 +249,19 @@ export function registerResearchTools(server: Server): void {
 
       if (mode === "items" || mode === "concordance" || mode === "aliases") {
         if (mode === "concordance" && !body) return errorResult({ error: `No body text column in ${subset}` });
-        // Rich KWIC records include both legacy excerpts and sortable contexts.
-        // Keep pages within the tool-response budget, and echo the applied page
-        // size so clients advance by it without skipping unreturned records.
+        // A record with three contexts is long: twenty are a page, or fewer when
+        // they would not fit one answer. The page size applied is echoed as
+        // `limit`, so clients advance by it without skipping unreturned records.
         const pageLimit = mode === "concordance" ? Math.min(limit, 20) : limit;
         const terms = selectionTerms(selection);
         const listed: SelectionFilters = mode === "concordance" && body ? withTermInBody(subset, schema, f, terms, body) : f;
         const listedTotal = listed === f ? total : await count(v, listed);
         const projection = colsFor(subset, schema, "summary");
-        const rows = await query(
+        const found = await query(
           `SELECT ${projection}${mode === "concordance" ? `, ${q(body ?? "")} AS context_text` : ""} FROM ${v} WHERE ${whereSql(listed.where)} ORDER BY ${schema.has("pub_date") ? "pub_date DESC NULLS LAST, " : ""}"o:id" LIMIT ? OFFSET ?`,
           [...listed.params, pageLimit, offset],
         );
-        for (const r of rows) {
+        for (const r of found) {
           const localId = String(r.id);
           r.id = `${subset}:${localId}`;
           r.url ||= canonicalUrl(localId);
@@ -274,6 +271,8 @@ export function registerResearchTools(server: Server): void {
             delete r.context_text;
           }
         }
+        const rows = withinPageBudget(found);
+        const cut = rows.length < found.length;
         return chartResult({
           ...base,
           view: mode === "aliases" ? "aliases" : "records",
@@ -282,10 +281,11 @@ export function registerResearchTools(server: Server): void {
           ...labelledBy(rows),
           rows,
           offset,
-          limit: pageLimit,
+          limit: cut ? rows.length : pageLimit,
           has_more: offset + rows.length < listedTotal,
           note: joinNotes(
             f.note,
+            cut && `This page stops at ${rows.length} items to fit one answer; read on from offset ${offset + rows.length}.`,
             mode === "aliases"
               ? "Alternate titles are authority suggestions. Choose a term explicitly; expansions can change recall and meaning."
               : mode === "concordance"
@@ -302,6 +302,14 @@ export function registerResearchTools(server: Server): void {
         if (!comparison) return errorResult({ error: "Compare requires a second selection in comparison" });
         const b = await selectionFilters(subset, schema, comparison);
         if (b.err) return errorResult(b.err);
+        // Every cell and year below sets keyword counts side by side along the
+        // lines where the readable text differs. Said once when it is the same
+        // for both, as for two keywords over the same items.
+        const [unevenA, unevenB] = await Promise.all(
+          [{ keyword: selection.keyword, side: f }, { keyword: comparison.keyword, side: b }].map(({ keyword, side }) =>
+            keyword ? unevenTextNote(subset, schema, ["decade", "country", "newspaper"], side.others) : undefined,
+          ),
+        );
         // Each side's keyword is evaluated once, into a scope table, rather than
         // by every query below (overlap, metrics, three distributions, timeline).
         return withScope(subset, f, Boolean(selection.keyword), (sa) =>
@@ -327,13 +335,15 @@ export function registerResearchTools(server: Server): void {
                   // A topic is (model, id): references carry a French and an English
                   // LDA model whose ids overlap. Group on both, show the label, and
                   // keep topic_id / topic_model so a cell can be drilled into.
+                  // Items without a value are one category, however the gap is
+                  // stored (NULL or blank) and whichever model left it.
                   const topic = field === "lda_topic_id";
-                  const model = topic && schema.has("lda_model_name") ? "NULLIF(TRIM(lda_model_name), '')" : "NULL";
+                  const model = topic && schema.has("lda_model_name") ? "CASE WHEN lda_topic_id IS NOT NULL THEN NULLIF(TRIM(lda_model_name), '') END" : "NULL";
                   const label = topic && schema.has("lda_topic_label") ? "NULLIF(TRIM(lda_topic_label), '')" : "NULL";
                   const dist = await query(
                     topic
                       ? `SELECT CAST(lda_topic_id AS VARCHAR) AS value, ${model} AS topic_model, min(${label}) AS label, COUNT(*) AS count FROM ${v} WHERE ${whereSql(filter.where)} GROUP BY 1, 2 ORDER BY 4 DESC, 1, 2`
-                      : `SELECT CAST(${q(field)} AS VARCHAR) AS value, COUNT(*) AS count FROM ${v} WHERE ${whereSql(filter.where)} GROUP BY 1 ORDER BY 2 DESC, 1`,
+                      : `SELECT NULLIF(TRIM(CAST(${q(field)} AS VARCHAR)), '') AS value, COUNT(*) AS count FROM ${v} WHERE ${whereSql(filter.where)} GROUP BY 1 ORDER BY 2 DESC, 1`,
                     filter.params,
                   );
                   rows.push(
@@ -373,6 +383,7 @@ export function registerResearchTools(server: Server): void {
                 note: joinNotes(
                   f.note && `A: ${f.note}`,
                   b.note && `B: ${b.note}`,
+                  ...(unevenA === unevenB ? [unevenA] : [unevenA && `A: ${unevenA}`, unevenB && `B: ${unevenB}`]),
                   "Rows are cells (selection × category), ordered by combined category count; page on with offset. Shares use each selection's entire base, including missing values. Categories use stored labels (pipe-joined countries remain one category). Selections can overlap; differences are descriptive, not causal.",
                 ),
               },

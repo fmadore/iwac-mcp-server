@@ -318,9 +318,11 @@ await withFixtureScope(async (fixtures) => {
       }
     }
     if (label === "explore_corpus#concordance-contexts") {
+      // 50 asked for: at most 20 come back, fewer where they would not fit one
+      // answer, and `limit` says how many so that whoever pages by it skips none.
       const page = res.structuredContent;
-      if (page?.rows?.length !== 20 || page.limit !== 20 || !page.has_more)
-        fail("concordance must disclose its 20-item page cap and retain pagination");
+      if (!page?.rows?.length || page.rows.length > 20 || page.limit !== page.rows.length || !page.has_more)
+        fail("concordance must give the size of its page in `limit`, 20 at most, and say that more follows");
     }
   }
 

@@ -222,7 +222,7 @@ install in ChatGPT. Two things carry the same guidance to a connector:
 - **`skill://` resources.** The server also exposes the skill itself
   as MCP resources. Whether you can reach them depends on the client's support
   for reading resources or for the Skills extension. See the note under
-  [Add the research skill](#2-add-the-research-skill--strongly-recommended).
+  [The research skill](#2-the-research-skill--included-automatically).
 
 Failing both, asking for "a cited synthesis, searching in French" gets you most
 of the way.
