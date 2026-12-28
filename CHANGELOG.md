@@ -6,7 +6,7 @@ full notes, which are also its GitHub Release body, live in
 Git history and on the [releases page](https://github.com/fmadore/iwac-mcp-server/releases).
 [docs/decisions.md](docs/decisions.md) records the decisions in force.
 
-## Unreleased
+## 7.1.0 (2026-12-28)
 
 **Panel consensus.** The answer and its chart tell a split panel from an article
 too few models have read. Of the 6,252 articles without a consensus on polarity,
@@ -40,8 +40,11 @@ error messages as calling a tool.
 **Exports.** BibTeX entries in one of seven languages carry `langid`, by which
 biblatex hyphenates a title in its own language.
 
-**Dependencies.** `hono` 4.13.28 closes an advisory in an adapter that this server
-does not use. SECURITY.md lists the two that remain, both in development tools.
+**Dependencies.** DuckDB's Node package 2.0.1-r.2 fixes many memory-safety faults,
+and `@huggingface/tokenizers` 0.3.0 still matches the reference encoder. `hono`
+4.13.28 closes an advisory in an adapter that this server does not use.
+SECURITY.md lists the two that remain, both in development tools. The Docker image
+has a newer Node 24 base. [Notes](docs/releases/v7.1.0.md).
 
 ## 7.0.0 (2026-12-24)
 
